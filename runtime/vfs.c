@@ -1426,46 +1426,35 @@ bool vfs_mkdir(const char *guest)
         return false;
     }
 
-    char leaf[600];
-    DWORD volume = 0;
-    HANDLE parent = win_open_user_parent(guest, true, leaf, sizeof leaf, &volume);
-    if (parent == INVALID_HANDLE_VALUE)
+    WinUserParent parent;
+    if (!win_open_user_parent(guest, true, &parent))
         return false;
-    if (!leaf[0]) {
-        CloseHandle(parent);
+    if (!parent.leaf[0]) {
+        win_parent_close(&parent);
         errno = EEXIST;
         return false;
     }
 
     WCHAR name[600];
-    if (!win_component_wide(leaf, name, sizeof name / sizeof *name)) {
-        CloseHandle(parent);
+    if (!win_component_wide(parent.leaf, name, sizeof name / sizeof *name)) {
+        win_parent_close(&parent);
         return false;
     }
 
-    HANDLE directory = win_open_directory_component(parent, name, volume);
+    HANDLE directory = win_open_directory_component(win_parent_current(&parent),
+                                                     name, parent.volume);
     if (directory == INVALID_HANDLE_VALUE && errno == ENOENT) {
-        directory = win_create_directory_component(parent, name, volume);
+        directory = win_create_directory_component(win_parent_current(&parent),
+                                                    name, parent.volume);
         if (directory == INVALID_HANDLE_VALUE && errno == EEXIST)
-            directory = win_open_directory_component(parent, name, volume);
+            directory = win_open_directory_component(win_parent_current(&parent),
+                                                      name, parent.volume);
     }
     bool ok = directory != INVALID_HANDLE_VALUE;
     if (ok)
         CloseHandle(directory);
-    CloseHandle(parent);
+    win_parent_close(&parent);
     return ok;
-}
-
-static bool win_mark_delete(HANDLE handle)
-{
-    FILE_DISPOSITION_INFO disposition;
-    disposition.DeleteFile = TRUE;
-    if (!SetFileInformationByHandle(handle, FileDispositionInfo,
-                                    &disposition, sizeof disposition)) {
-        win_error_errno(GetLastError());
-        return false;
-    }
-    return true;
 }
 
 bool vfs_delete(const char *guest)
@@ -1475,35 +1464,31 @@ bool vfs_delete(const char *guest)
         return false;
     }
 
-    char leaf[600];
-    DWORD volume = 0;
-    HANDLE parent = win_open_user_parent(guest, false, leaf, sizeof leaf, &volume);
-    if (parent == INVALID_HANDLE_VALUE)
+    WinUserParent parent;
+    if (!win_open_user_parent(guest, false, &parent))
         return false;
-    if (!leaf[0]) {
-        CloseHandle(parent);
+    if (!parent.leaf[0]) {
+        win_parent_close(&parent);
         errno = EISDIR;
         return false;
     }
 
     WCHAR name[600];
-    if (!win_component_wide(leaf, name, sizeof name / sizeof *name)) {
-        CloseHandle(parent);
+    if (!win_component_wide(parent.leaf, name, sizeof name / sizeof *name)) {
+        win_parent_close(&parent);
         return false;
     }
 
     HANDLE file = win_nt_create(
-        parent, name, DELETE | FILE_READ_ATTRIBUTES, FILE_OPEN,
-        FILE_OPEN_REPARSE_POINT, FILE_ATTRIBUTE_NORMAL,
+        win_parent_current(&parent), name, DELETE | FILE_READ_ATTRIBUTES,
+        FILE_OPEN, FILE_OPEN_REPARSE_POINT, FILE_ATTRIBUTE_NORMAL,
         FILE_SHARE_READ | FILE_SHARE_WRITE);
-    if (file == INVALID_HANDLE_VALUE) {
-        CloseHandle(parent);
-        return false;
+    bool ok = file != INVALID_HANDLE_VALUE;
+    if (ok) {
+        ok = win_check_handle(file, parent.volume, 0, NULL) && win_mark_delete(file);
+        CloseHandle(file);
     }
-
-    bool ok = win_check_handle(file, volume, 0, NULL) && win_mark_delete(file);
-    CloseHandle(file);
-    CloseHandle(parent);
+    win_parent_close(&parent);
     return ok;
 }
 
@@ -1552,17 +1537,22 @@ bool vfs_copy_up(const char *guest)
     if (source_fd < 0)
         return errno == ENOENT;
 
-    char leaf[600];
-    DWORD volume = 0;
-    HANDLE parent = win_open_user_parent(guest, true, leaf, sizeof leaf, &volume);
-    if (parent == INVALID_HANDLE_VALUE) {
+    WinUserParent parent;
+    if (!win_open_user_parent(guest, true, &parent)) {
         _close(source_fd);
+        return false;
+    }
+    if (!parent.leaf[0]) {
+        win_parent_close(&parent);
+        _close(source_fd);
+        errno = EISDIR;
         return false;
     }
 
     WCHAR leaf_wide[600];
-    if (!win_component_wide(leaf, leaf_wide, sizeof leaf_wide / sizeof *leaf_wide)) {
-        CloseHandle(parent);
+    if (!win_component_wide(parent.leaf, leaf_wide,
+                            sizeof leaf_wide / sizeof *leaf_wide)) {
+        win_parent_close(&parent);
         _close(source_fd);
         return false;
     }
@@ -1572,7 +1562,7 @@ bool vfs_copy_up(const char *guest)
     for (unsigned attempt = 0; attempt < 100; attempt++) {
         char temp_name[760];
         int len = snprintf(temp_name, sizeof temp_name, "%s.copy-up.%lu.%u",
-                           leaf, (unsigned long)VFS_GETPID(), attempt);
+                           parent.leaf, (unsigned long)VFS_GETPID(), attempt);
         if (len < 0 || (size_t)len >= sizeof temp_name) {
             errno = ENAMETOOLONG;
             break;
@@ -1581,14 +1571,15 @@ bool vfs_copy_up(const char *guest)
                                 sizeof temp_wide / sizeof *temp_wide))
             break;
         temp = win_nt_create(
-            parent, temp_wide, FILE_WRITE_DATA | FILE_READ_ATTRIBUTES,
+            win_parent_current(&parent), temp_wide,
+            DELETE | FILE_WRITE_DATA | FILE_READ_ATTRIBUTES,
             FILE_CREATE, FILE_NON_DIRECTORY_FILE, FILE_ATTRIBUTE_NORMAL,
             FILE_SHARE_READ | FILE_SHARE_WRITE);
         if (temp != INVALID_HANDLE_VALUE || errno != EEXIST)
             break;
     }
     if (temp == INVALID_HANDLE_VALUE) {
-        CloseHandle(parent);
+        win_parent_close(&parent);
         _close(source_fd);
         return false;
     }
@@ -1625,9 +1616,9 @@ bool vfs_copy_up(const char *guest)
         ok = false;
     }
     if (ok)
-        ok = win_publish_copy_up(temp, parent, leaf_wide);
+        ok = win_publish_copy_up(temp, win_parent_current(&parent), leaf_wide);
 
-    DWORD publish_error = errno;
+    DWORD publish_error = (DWORD)errno;
     if (!ok) {
         win_mark_delete(temp);
         /* A competing writer may have published a valid user override. */
@@ -1641,7 +1632,7 @@ bool vfs_copy_up(const char *guest)
         }
     }
     CloseHandle(temp);
-    CloseHandle(parent);
+    win_parent_close(&parent);
     return ok;
 }
 
@@ -1665,10 +1656,11 @@ static bool win_append_name(char ***names, size_t *count, const char *name)
 static bool win_list_user_into(const char *guest_dir, const char *pattern,
                                char ***names, size_t *count)
 {
-    DWORD volume = 0;
-    HANDLE directory = win_open_user_directory(guest_dir, &volume);
-    if (directory == INVALID_HANDLE_VALUE)
+    WinUserParent directory_chain;
+    if (!win_open_user_directory(guest_dir, &directory_chain))
         return false;
+    HANDLE directory = win_parent_current(&directory_chain);
+    DWORD volume = directory_chain.volume;
 
     union {
         ULONGLONG alignment;
@@ -1717,8 +1709,7 @@ static bool win_list_user_into(const char *guest_dir, const char *pattern,
                                         FILE_ATTRIBUTE_NORMAL,
                                         FILE_SHARE_READ | FILE_SHARE_WRITE);
                                     if (child != INVALID_HANDLE_VALUE) {
-                                        BY_HANDLE_FILE_INFORMATION child_info;
-                                        if (win_check_handle(child, volume, -1, &child_info))
+                                        if (win_check_handle(child, volume, -1, NULL))
                                             ok = win_append_name(names, count, name);
                                         CloseHandle(child);
                                     } else if (errno == ENOMEM) {
@@ -1739,7 +1730,7 @@ static bool win_list_user_into(const char *guest_dir, const char *pattern,
             break;
     }
 
-    CloseHandle(directory);
+    win_parent_close(&directory_chain);
     return ok;
 }
 
