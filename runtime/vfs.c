@@ -10,6 +10,9 @@
 #include <strings.h>
 #include <sys/stat.h>
 #ifdef _WIN32
+#ifndef _WIN32_WINNT
+#define _WIN32_WINNT 0x0601
+#endif
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <winternl.h>
@@ -914,6 +917,16 @@ static bool win_nt_root_name(const char *path, WCHAR *nt_name, size_t capacity)
     for (WCHAR *p = full; *p; p++)
         if (*p == L'/')
             *p = L'\\';
+
+    size_t full_length = wcslen(full);
+    while (full_length > 1 && full[full_length - 1] == L'\\') {
+        bool drive_root = full_length == 3 && full[1] == L':';
+        bool extended_drive_root = full_length == 7 &&
+            !wcsncmp(full, L"\\\\?\\", 4) && full[5] == L':';
+        if (drive_root || extended_drive_root)
+            break;
+        full[--full_length] = 0;
+    }
 
     const WCHAR *suffix = NULL;
     const WCHAR *prefix = L"\\??\\";
