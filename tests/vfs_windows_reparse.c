@@ -145,22 +145,22 @@ static void free_names(char **names, size_t count)
     free(names);
 }
 
-static bool create_junction(const WCHAR *junction, const WCHAR *target)
-{
-    typedef struct {
-        DWORD ReparseTag;
-        WORD ReparseDataLength;
-        WORD Reserved;
-        WORD SubstituteNameOffset;
-        WORD SubstituteNameLength;
-        WORD PrintNameOffset;
-        WORD PrintNameLength;
-        WCHAR PathBuffer[1];
-    } MountPointBuffer;
+typedef struct {
+    DWORD ReparseTag;
+    WORD ReparseDataLength;
+    WORD Reserved;
+    WORD SubstituteNameOffset;
+    WORD SubstituteNameLength;
+    WORD PrintNameOffset;
+    WORD PrintNameLength;
+    WCHAR PathBuffer[1];
+} MountPointBuffer;
 
+static bool apply_junction(HANDLE handle, const WCHAR *target)
+{
     WCHAR substitute[32760];
     int written = _snwprintf(substitute, sizeof substitute / sizeof *substitute,
-                              L"\\??\\%ls", target);
+                             L"\\??\\%ls", target);
     if (written < 0 || (size_t)written >= sizeof substitute / sizeof *substitute)
         return false;
 
@@ -172,23 +172,9 @@ static bool create_junction(const WCHAR *junction, const WCHAR *target)
     if (data_bytes > USHRT_MAX || total_bytes > MAXDWORD)
         return false;
 
-    if (!CreateDirectoryW(junction, NULL))
-        return false;
-    HANDLE handle = CreateFileW(junction, GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
-                                FILE_FLAG_BACKUP_SEMANTICS |
-                                    FILE_FLAG_OPEN_REPARSE_POINT,
-                                NULL);
-    if (handle == INVALID_HANDLE_VALUE) {
-        RemoveDirectoryW(junction);
-        return false;
-    }
-
     MountPointBuffer *buffer = calloc(1, total_bytes);
-    if (!buffer) {
-        CloseHandle(handle);
-        RemoveDirectoryW(junction);
+    if (!buffer)
         return false;
-    }
     buffer->ReparseTag = IO_REPARSE_TAG_MOUNT_POINT;
     buffer->ReparseDataLength = (WORD)data_bytes;
     buffer->SubstituteNameOffset = 0;
@@ -204,15 +190,41 @@ static bool create_junction(const WCHAR *junction, const WCHAR *target)
     DWORD input_bytes = (DWORD)(8 + data_bytes);
     bool ok = DeviceIoControl(handle, FSCTL_SET_REPARSE_POINT, buffer,
                               input_bytes, NULL, 0, &returned, NULL) != 0;
-    DWORD error = GetLastError();
     free(buffer);
-    CloseHandle(handle);
-    if (!ok) {
+    return ok;
+}
+
+static bool create_junction(const WCHAR *junction, const WCHAR *target)
+{
+    if (!CreateDirectoryW(junction, NULL))
+        return false;
+    HANDLE handle = CreateFileW(junction, GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
+                                FILE_FLAG_BACKUP_SEMANTICS |
+                                    FILE_FLAG_OPEN_REPARSE_POINT,
+                                NULL);
+    if (handle == INVALID_HANDLE_VALUE) {
         RemoveDirectoryW(junction);
-        SetLastError(error);
         return false;
     }
-    return true;
+
+    bool ok = apply_junction(handle, target);
+    CloseHandle(handle);
+    if (!ok)
+        RemoveDirectoryW(junction);
+    return ok;
+}
+
+static bool try_set_junction(const WCHAR *junction, const WCHAR *target)
+{
+    HANDLE handle = CreateFileW(junction, GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
+                                FILE_FLAG_BACKUP_SEMANTICS |
+                                    FILE_FLAG_OPEN_REPARSE_POINT,
+                                NULL);
+    if (handle == INVALID_HANDLE_VALUE)
+        return false;
+    bool ok = apply_junction(handle, target);
+    CloseHandle(handle);
+    return ok;
 }
 
 static void remove_file_if_present(const WCHAR *path)
@@ -467,6 +479,8 @@ int main(void)
      * Moving it out of the root must fail while the VFS is active. */
     check(vfs_mkdir("C:\\Settlers4\\pinned"),
           "create and cache directory for rename-confinement test");
+    check(!try_set_junction(pinned_dir, outside),
+          "cached directory cannot be converted into a reparse point");
     check(!MoveFileW(pinned_dir, moved_pinned),
           "cached directory cannot be moved outside the user-data root");
     vfs_test_shutdown();
