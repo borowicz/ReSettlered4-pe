@@ -140,6 +140,7 @@ int main(void)
 
     check(unlink(source) == 0, "remove game fixture");
     check(unlink(destination) == 0, "remove user fixture");
+    check(unlink(exclusive_path) == 0, "remove exclusive-create fixture");
     check(rmdir(bad_source) == 0, "remove invalid-source fixture");
     check(rmdir(game) == 0, "remove game directory");
     check(rmdir(user) == 0, "remove user directory");
