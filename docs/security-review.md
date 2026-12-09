@@ -2,6 +2,13 @@
 
 ## Remediation progress
 
+- **F-02 (Discord Rich Presence):** default changed to opt-in in PR #5; explicit saved user preferences remain respected.
+- **F-04 (VFS confinement):** POSIX user-data operations merged in PR #4; Windows reparse-point handling remains open.
+- **F-05 (JSON parser):** hardened parser and regression suite merged in PR #3.
+- **F-09 (VFS copy-up I/O):** checked temporary-file copy-up and regression suite merged in PR #2.
+
+## Remediation progress
+
 - **F-05 (JSON parser):** hardened parser and regression suite merged to `dev` in PR #3. CI execution was not confirmed at merge time.
 - **F-09 (VFS copy-up I/O):** checked temporary-file copy-up and regression suite merged to `dev` in PR #2. CI execution was not confirmed at merge time.
 - **F-04 (VFS confinement):** POSIX descriptor-relative implementation is under review in PR #4; Windows reparse-point handling remains open.
