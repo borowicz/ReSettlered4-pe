@@ -92,6 +92,9 @@ jobs:
       - name: Inno parser ASan/UBSan fuzz smoke
         if: matrix.arch == 'x86_64'
         run: PKG_CONFIG_PATH="$HOME/sdl/lib/pkgconfig" make inno-fuzz-smoke
+      - name: JSON parser ASan/UBSan fuzz smoke
+        if: matrix.arch == 'x86_64'
+        run: make json-fuzz-smoke
       - name: Build
         run: PKG_CONFIG_PATH="$HOME/sdl/lib/pkgconfig" make -j"$(nproc)" tcc
       - name: Package
