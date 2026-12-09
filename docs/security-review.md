@@ -9,7 +9,7 @@
 - **F-05 (JSON parser):** parser hardening and deterministic tests merged in PR #3; a no-write libFuzzer harness and Linux ASan/UBSan smoke are proposed in Draft PR #12. Execution and sustained fuzzing remain pending.
 - **F-06 (Inno Setup parser):** parser bounds hardening, no-write ASan/UBSan libFuzzer harness and Linux smoke workflow merged in PR #10; no successful CI run or sustained fuzz campaign has been verified.
 - **F-07 (RecompLauncher filesystem operations):** preliminary symlink/reparse checks exist, but path-based copy/delete/enumeration retain TOCTOU windows; handle-relative operations and adversarial tests remain open.
-- **F-08 (CI supply chain):** Action pinning, token least privilege and build-tool hashes merged in PR #6; a release SBOM, SHA256SUMS and GitHub/Sigstore provenance attestations are proposed in the supply-chain branch. Homebrew/MSYS2/apt dependency locking and CI execution remain open.
+- **F-08 (CI supply chain):** Action pinning, token least privilege and build-tool hashes merged in PR #6; Draft PR #13 adds release SBOM/checksums and GitHub/Sigstore attestations, with a non-publishing workflow_dispatch validation path. Homebrew/MSYS2/apt dependency locking and workflow execution remain open.
 - **F-09 (VFS copy-up I/O):** checked temporary-file copy-up merged in PR #2.
 
 **Review date:** 2026-12-09  
