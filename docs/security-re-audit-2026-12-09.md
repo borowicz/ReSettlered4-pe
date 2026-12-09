@@ -96,21 +96,21 @@ Important boundaries:
 ### F-05 — JSON parser robustness
 
 **Severity:** Medium  
-**Status:** Parser hardening merged; fuzzing proposed.
+**Status:** Parser hardening and fuzz harness merged; execution and sustained fuzzing pending.
 
 PR #3 adds a length-aware parser, caps input/document size, decoded strings, node count and nesting depth; validates JSON grammar, UTF-8 and Unicode escapes; rejects malformed surrogate pairs and trailing root data; and adds regression tests.
 
 PR #12 adds a no-I/O LibFuzzer harness for the production json_parse_n() parser and a Linux x86_64 ASan/UBSan smoke run with valid and malformed seeds. The harness frees parsed trees and does not access the filesystem.
 
 **Remaining work**
-- Obtain a passing Linux CI smoke run and inspect sanitizer output.
+- Run `make json-fuzz-smoke` locally with Clang + ASan/UBSan and inspect sanitizer output.
 - Run a sustained fuzz campaign rather than treating a 20-second smoke as comprehensive.
 - Check in minimized regression cases for every discovered crash, hang or excessive allocation.
 
 ### F-06 — Inno Setup parser and extraction output
 
 **Severity:** High attack surface; exploitability not established  
-**Status:** Parser hardening merged; Windows path-component guard proposed; extraction filesystem race remains open.
+**Status:** Parser hardening and Windows path-component guard merged; extraction filesystem race remains open.
 
 PR #10 adds checked bounds/arithmetic for PE resources and installer structures, caps resource/decompression sizes and counts, validates UTF-16/GOG metadata, and adds a no-write libFuzzer harness with ASan/UBSan, dictionary and synthetic positive/negative corpus.
 
@@ -122,7 +122,7 @@ PR #15 strengthens the Windows archive path-component validator. It rejects DOS 
 - The no-write fuzzer deliberately does not exercise extraction output. It does not validate filesystem confinement.
 
 **Remaining work**
-- Validate PR #15 on Linux and Windows CI.
+- Run `make test-inno-paths` locally on Linux and Windows.
 - Replace extraction writes with handle-relative, no-follow directory traversal rooted at a validated staging handle on each supported platform.
 - Add symlink/junction replacement, partial-write, disk-full and interrupted-extraction tests.
 - Run the fuzzer in CI and sustain a longer campaign using a locally supplied known-good installer corpus; do not commit proprietary installer binaries.
@@ -147,14 +147,14 @@ The setup lock is also opened by path: POSIX uses open(O_CREAT) without O_NOFOLL
 ### F-08 — CI and release supply chain
 
 **Severity:** Medium  
-**Status:** Partial remediation; SBOM/provenance proposed.
+**Status:** Partial remediation; SBOM/provenance workflow steps merged but not executed.
 
 PR #6 pins GitHub Actions to full commit SHAs, disables persisted checkout credentials in relevant jobs, restricts default workflow token permissions, and pins/checksums selected downloaded build tools.
 
-PR #13 adds SPDX SBOM generation, SHA256SUMS and GitHub/Sigstore attestations for packages, SBOM and checksums, using full-SHA-pinned actions and granting attestation permissions only to the release job. It also adds a non-publishing workflow_dispatch validation path so the metadata/attestation steps can be tested without creating a GitHub Release.
+PR #13 adds SPDX SBOM generation, SHA256SUMS and GitHub/Sigstore attestations for packages, SBOM and checksums, using full-SHA-pinned actions and granting attestation permissions only to the release job. No workflow event triggers are configured in this fork, so neither generation nor verification has run.
 
 **Remaining work**
-- Run the non-publishing validate_release workflow_dispatch path, verify SBOM/checksum artifacts and attestations, then verify the normal tag-based release path before enabling production publication.
+- Execute the release workflow on a supported public-repository plan when Actions are deliberately re-enabled, then verify generated SBOM/checksums/attestations before production publication.
 - Pin or lock Homebrew, MSYS2 and apt packages to reviewed versions or immutable snapshots.
 - Protect release tags and separate any signing keys from ordinary build/test jobs.
 - Track toolchain/dependency updates deliberately; an SBOM is inventory, not proof that dependencies are safe.
@@ -190,7 +190,7 @@ The Build workflow definition has `on: {}` and therefore no configured event tri
 ## Prioritized closure plan
 
 1. **Run local validation first.** On Windows run `make test-windows-vfs` (the NTFS junction case must pass) and a normal Windows build; on macOS run `make test` and both supported builds; on Linux run `make test`, `make json-fuzz-smoke` and `make inno-fuzz-smoke`. Capture exact toolchain, commands and results before marking findings validated.
-2. **Close filesystem race boundaries.** Implement handle-relative RecompLauncher copy/delete/lock operations and handle-relative Inno extraction; add deterministic race and recovery tests. These are the most important unresolved filesystem issues.
+2. **Close filesystem race boundaries.** Implement handle-relative RecompLauncher copy/delete/lock operations and handle-relative Inno extraction; add deterministic race and recovery tests. These remain the most important unresolved filesystem issues.
 3. **Authenticate updates independently.** Add a signed Ed25519 manifest and application-side verification; protect signing keys outside normal CI.
 4. **Complete Apple distribution trust.** Implement Developer ID, Hardened Runtime and notarization using project-controlled Apple credentials.
 5. **Lock build inputs and run sustained fuzzing.** Make Homebrew/MSYS2/apt dependencies reproducible; keep longer fuzz campaigns and minimized regressions in the security maintenance process.
