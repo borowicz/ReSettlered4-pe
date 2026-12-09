@@ -27,6 +27,7 @@
 
 typedef struct {
     SDL_IOStream *f;
+    uint64_t size;
     char *err;
     size_t errlen;
 } Setup;
@@ -35,7 +36,8 @@ static bool fail(Setup *s, const char *fmt, ...)
 {
     va_list ap;
     va_start(ap, fmt);
-    vsnprintf(s->err, s->errlen, fmt, ap);
+    if (s->err && s->errlen)
+        vsnprintf(s->err, s->errlen, fmt, ap);
     va_end(ap);
     return false;
 }
@@ -57,7 +59,12 @@ static uint64_t le64(const uint8_t *p)
 
 static bool read_at(Setup *s, uint64_t off, void *buf, size_t n)
 {
-    if (SDL_SeekIO(s->f, (Sint64)off, SDL_IO_SEEK_SET) < 0 || SDL_ReadIO(s->f, buf, n) != n)
+    if (!s->f || (!buf && n) || off > (uint64_t)INT64_MAX ||
+        off > s->size || (uint64_t)n > s->size - off)
+        return fail(s, "the installer read is outside the input (%zu bytes at %llu)", n,
+                    (unsigned long long)off);
+    if (SDL_SeekIO(s->f, (Sint64)off, SDL_IO_SEEK_SET) < 0 ||
+        SDL_ReadIO(s->f, buf, n) != n)
         return fail(s, "the installer ends early (%zu bytes at %llu)", n, (unsigned long long)off);
     return true;
 }
@@ -142,7 +149,10 @@ static bool rva_offset(const uint8_t *sec, unsigned nsec, uint32_t rva, uint32_t
     for (unsigned i = 0; i < nsec; i++, sec += 40) {
         uint32_t va = le32(sec + 12), size = SDL_max(le32(sec + 8), le32(sec + 16));
         if (rva >= va && rva - va < size) {
-            *off = rva - va + le32(sec + 20);
+            uint32_t delta = rva - va, raw = le32(sec + 20);
+            if (delta > UINT32_MAX - raw)
+                return false;
+            *off = raw + delta;
             return true;
         }
     }
@@ -153,11 +163,13 @@ static bool rva_offset(const uint8_t *sec, unsigned nsec, uint32_t rva, uint32_t
 static bool resource_entry(Setup *s, uint32_t base, uint32_t dir, int id, uint32_t *to)
 {
     uint8_t d[16], e[8];
-    if (!read_at(s, base + dir, d, sizeof d))
+    uint64_t directory = (uint64_t)base + dir;
+    if (!read_at(s, directory, d, sizeof d))
         return false;
     unsigned n = (unsigned)le16(d + 12) + le16(d + 14);
     for (unsigned i = 0; i < n; i++) {
-        if (!read_at(s, base + dir + 16 + 8 * i, e, sizeof e))
+        uint64_t entry = directory + 16u + (uint64_t)8 * i;
+        if (entry < directory || !read_at(s, entry, e, sizeof e))
             return false;
         uint32_t name = le32(e);
         if (id < 0 || (!(name & 0x80000000u) && name == (uint32_t)id)) {
@@ -175,12 +187,20 @@ static bool find_offsets(Setup *s, uint32_t *headers, uint32_t *data)
     if (!read_at(s, 0, h, sizeof h))
         return false;
     uint32_t pe = le32(h + 0x3c);
-    if (h[0] != 'M' || h[1] != 'Z' || pe > sizeof h - 24 || memcmp(h + pe, "PE\0\0", 4))
+    if (h[0] != 'M' || h[1] != 'Z' || pe > sizeof h - 24 ||
+        memcmp(h + pe, "PE\0\0", 4))
         return fail(s, "the file is not a Windows program");
+
     unsigned nsec = le16(h + pe + 6), optsz = le16(h + pe + 20);
-    const uint8_t *opt = h + pe + 24, *sec = opt + optsz;
-    if (optsz < 96 + 3 * 8 || le16(opt) != 0x10b || sec + 40 * nsec > h + sizeof h)
+    size_t opt_off = (size_t)pe + 24u;
+    if (optsz < 96u + 3u * 8u || opt_off > sizeof h ||
+        optsz > sizeof h - opt_off || le16(h + opt_off) != 0x10b)
         return fail(s, "the file is not a 32-bit Windows program");
+    size_t sec_off = opt_off + optsz;
+    if (sec_off > sizeof h || nsec > (sizeof h - sec_off) / 40u)
+        return fail(s, "the installer's PE section table is out of bounds");
+
+    const uint8_t *opt = h + opt_off, *sec = h + sec_off;
     uint32_t base, at, off;
     uint8_t e[16], t[44];
     if (!rva_offset(sec, nsec, le32(opt + 96 + 2 * 8), &base) || !resource_entry(s, base, 0, 10, &at) ||
@@ -681,9 +701,16 @@ static bool unpack(Setup *s, Unpack *u, const char *dest, InnoProgress progress)
 
 bool inno_unpack(const char *setup, const char *dest, InnoProgress progress, char *err, size_t errlen)
 {
-    Setup s = {SDL_IOFromFile(setup, "rb"), err, errlen};
+    Setup s = {.f = SDL_IOFromFile(setup, "rb"), .err = err, .errlen = errlen};
     if (!s.f)
         return fail(&s, "cannot open %s: %s", setup, SDL_GetError());
+    Sint64 input_size = SDL_GetIOSize(s.f);
+    if (input_size < 0) {
+        SDL_CloseIO(s.f);
+        s.f = NULL;
+        return fail(&s, "cannot determine installer size: %s", SDL_GetError());
+    }
+    s.size = (uint64_t)input_size;
     Unpack u = {0};
     bool ok = unpack(&s, &u, dest, progress);
     SDL_CloseIO(s.f);
