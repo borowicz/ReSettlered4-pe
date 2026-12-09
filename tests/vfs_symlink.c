@@ -86,12 +86,13 @@ int main(void)
     check(mkdir(game, 0700) == 0, "create game directory");
     check(mkdir(user, 0700) == 0, "create user directory");
     check(mkdir(outside, 0700) == 0, "create external directory");
+    check(mkdir(game_parent, 0700) == 0, "create game fallback directory");
 
     snprintf(target, sizeof target, "%s/victim.txt", outside);
     snprintf(link_parent, sizeof link_parent, "%s/parent", user);
     snprintf(link_leaf, sizeof link_leaf, "%s/leaf.txt", user);
     snprintf(game_parent, sizeof game_parent, "%s/parent", game);
-    snprintf(game_leaf, sizeof game_leaf, "%s/leaf.txt", game);
+    snprintf(game_leaf, sizeof game_leaf, "%s/leaf.txt", game_parent);
     snprintf(new_outside, sizeof new_outside, "%s/created", outside);
     snprintf(safe_dir, sizeof safe_dir, "%s/safe/nested", user);
     snprintf(safe_file, sizeof safe_file, "%s/file.txt", safe_dir);
@@ -102,8 +103,9 @@ int main(void)
     write_text(game_leaf, "game-layer fallback must not occur");
     check(symlink(outside, link_parent) == 0, "create parent-directory symlink");
     check(symlink(target, link_leaf) == 0, "create leaf symlink");
-    check(symlink(target, strcat(strcpy((char[512]){0}, user), "/root-link")) == 0,
-          "create root-level symlink");
+    char root_link[512];
+    snprintf(root_link, sizeof root_link, "%s/root-link", user);
+    check(symlink(target, root_link) == 0, "create root-level symlink");
 
     opt.game_dir = game;
     opt.user_dir = user;
@@ -145,10 +147,10 @@ int main(void)
 
     char **names = NULL, guest_dir[600];
     size_t count = vfs_find("C:\\Settlers4\\*.*", &names, guest_dir, sizeof guest_dir);
-    check(!has_name(names, count, "parent") &&
+    check(has_name(names, count, "parent") &&
           !has_name(names, count, "leaf.txt") &&
           !has_name(names, count, "root-link"),
-          "directory enumeration excludes links in user data");
+          "directory enumeration excludes user links but retains the game-layer entry");
     free_names(names, count);
 
     check(vfs_delete("C:\\Settlers4\\safe\\nested\\file.txt"),
@@ -156,8 +158,6 @@ int main(void)
     check(unlink(target) == 0, "remove protected target");
     check(unlink(link_parent) == 0, "remove parent symlink");
     check(unlink(link_leaf) == 0, "remove leaf symlink");
-    char root_link[512];
-    snprintf(root_link, sizeof root_link, "%s/root-link", user);
     check(unlink(root_link) == 0, "remove root-level symlink");
     check(unlink(safe_file) != 0, "deleted safe file is absent");
     check(rmdir(safe_dir) == 0, "remove nested safe directory");
