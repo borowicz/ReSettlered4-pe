@@ -141,7 +141,8 @@ jobs:
         run: |
           curl -fsSL -o sdl.tar.gz \
             "https://github.com/libsdl-org/SDL/releases/download/release-$SDL_VERSION/SDL3-$SDL_VERSION.tar.gz"
-          printf '%s  sdl.tar.gz\n' "$SDL_SHA256" | shasum -a 256 --check --status
+          actual=$(shasum -a 256 sdl.tar.gz | awk '{print $1}')
+          [ "$actual" = "$SDL_SHA256" ] || { echo "SDL source checksum mismatch" >&2; exit 1; }
           tar xf sdl.tar.gz
           cmake -S "SDL3-$SDL_VERSION" -B sdl-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_INSTALL_PREFIX="$HOME/sdl" -DCMAKE_INSTALL_LIBDIR=lib \
