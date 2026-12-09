@@ -606,13 +606,15 @@ static bool windows_safe_component(const char *name, size_t length)
         ascii_name_is(name, base, "CONIN$") || ascii_name_is(name, base, "CONOUT$") ||
         ascii_name_is(name, base, "CLOCK$"))
         return false;
-    if (base == 4) {
-        bool numbered_device =
-            (ascii_name_is(name, 3, "COM") || ascii_name_is(name, 3, "LPT")) &&
-            name[3] >= '1' && name[3] <= '9';
-        if (numbered_device)
-            return false;
-    }
+    bool com_or_lpt = ascii_name_is(name, 3, "COM") ||
+                      ascii_name_is(name, 3, "LPT");
+    if (base == 4 && com_or_lpt && name[3] >= '1' && name[3] <= '9')
+        return false;
+    /* Windows also reserves COM/LPT with superscript 1, 2 and 3. */
+    if (base == 5 && com_or_lpt && name[3] == (char)0xc2 &&
+        ((unsigned char)name[4] == 0xb9 || (unsigned char)name[4] == 0xb2 ||
+         (unsigned char)name[4] == 0xb3))
+        return false;
     return true;
 }
 #endif
