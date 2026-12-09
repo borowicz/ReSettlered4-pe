@@ -64,8 +64,8 @@ jobs:
         with:
           path: ~/sdl
           key: sdl-${{ env.SDL_VERSION }}-ubuntu-22.04-${{ matrix.arch }}
-      - name: VFS copy-up tests
-        run: make test-vfs
+      - name: Security regression tests
+        run: make test
       - name: SDL3
         if: steps.sdl-cache.outputs.cache-hit != 'true'
         run: |
