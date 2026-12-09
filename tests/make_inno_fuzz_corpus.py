@@ -48,6 +48,7 @@ def pe_prefix(buffer_size: int, section_size: int = 0x800) -> bytearray:
     put16(buf, 0x94, 224)         # PE32 optional header
     opt = 0x98
     put16(buf, opt, 0x10B)
+    put32(buf, opt + 92, 16)  # IMAGE_OPTIONAL_HEADER.NumberOfRvaAndSizes
     put32(buf, opt + 96 + 2 * 8, 0x1000)  # resource directory RVA
     section = opt + 224
     put32(buf, section + 8, section_size)   # virtual size
@@ -60,6 +61,8 @@ def pe_prefix(buffer_size: int, section_size: int = 0x800) -> bytearray:
 def add_resource_and_offset_table(buf: bytearray, headers_offset: int,
                                   data_offset: int) -> None:
     # Resource directory root: RT_RCDATA (10) -> resource id 11111 -> data.
+    opt = 0x98
+    put32(buf, opt + 96 + 2 * 8 + 4, 0x70)  # complete resource tree + data entry
     base = 0x400
     put16(buf, base + 14, 1)
     put32(buf, base + 16, 10)
