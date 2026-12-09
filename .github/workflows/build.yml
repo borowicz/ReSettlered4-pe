@@ -64,7 +64,7 @@ jobs:
       - name: Packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends cmake ninja-build patchelf gcc-11 clang binutils \
+          sudo apt-get install -y --no-install-recommends cmake ninja-build patchelf gcc-11 clang libclang-rt-14-dev binutils \
             libasound2-dev libpulse-dev libpipewire-0.3-dev libx11-dev libxext-dev \
             libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxtst-dev \
             libxkbcommon-dev libwayland-dev libdecor-0-dev libegl1-mesa-dev \
