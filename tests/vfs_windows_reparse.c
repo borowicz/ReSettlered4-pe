@@ -300,7 +300,6 @@ int main(void)
     make_directory(game_junction);
     write_file(game_junction_victim, "game fallback through junction");
     write_file(copy_source, "copy-up from game layer");
-    path_utf8(game, (char *)malloc(1), 1); /* ensure conversion helper is linked */
 
     char game_utf8[1024], user_utf8[1024];
     path_utf8(game, game_utf8, sizeof game_utf8);
@@ -386,9 +385,8 @@ int main(void)
                (unsigned long)symlink_error);
     }
 
-    check(!vfs_open("C:\\Settlers4\\junction\\victim.txt", VFS_OPEN_READ) ||
-          (errno == ELOOP),
-          "junction traversal is rejected and does not use game fallback");
+    expect_vfs_open_rejected("C:\\Settlers4\\junction\\victim.txt",
+                             "junction traversal is rejected and does not use game fallback");
     expect_vfs_write_rejected("C:\\Settlers4\\junction\\created.txt",
                               "write through junction is rejected");
     check(!vfs_mkdir("C:\\Settlers4\\junction\\created-dir"),
