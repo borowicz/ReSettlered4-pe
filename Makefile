@@ -121,7 +121,7 @@ REV := $(if $(REV),$(REV)$(if $(shell git status --porcelain --untracked-files=n
 REV_TIME := $(or $(shell git log -1 --format=%ct 2>/dev/null),0)
 VERSION_H := $(BUILD)/version.h
 
-.PHONY: all recomp run clean clean-gen tcc shaders dist test test-vfs test-json test-sha256 json-fuzz json-fuzz-smoke inno-fuzz inno-fuzz-smoke FORCE
+.PHONY: all recomp run clean clean-gen tcc shaders dist test test-vfs test-json test-sha256 inno-fuzz inno-fuzz-smoke FORCE
 all: $(RECOMP)
 	@$(MAKE) --no-print-directory $(GEN_STAMP)
 	@$(MAKE) --no-print-directory $(BIN) $(SDL_DLL)
@@ -320,6 +320,7 @@ inno-fuzz-smoke: $(INNO_FUZZER)
 
 # LibFuzzer target for the production JSON parser. The parser's own bounds
 # remain authoritative; the harness caps individual test inputs at 1 MiB.
+.PHONY: json-fuzz json-fuzz-smoke
 JSON_FUZZER := $(BUILD)/fuzz/json_parser
 JSON_FUZZ_FLAGS := -O1 -g -std=gnu11 -fno-omit-frame-pointer -fno-sanitize-recover=all
 JSON_FUZZ_SANITIZERS := -fsanitize=fuzzer,address,undefined
