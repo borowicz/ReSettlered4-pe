@@ -67,18 +67,17 @@ The digest is still obtained from the same GitHub release API as the asset. This
 - Reject missing, malformed, duplicate or unexpected manifest entries.
 - Add negative tests for altered bytes, wrong platform, wrong version, wrong commit, stale manifest and invalid signature.
 
-### F-02 — Discord Rich Presence is enabled by default
+### F-02 — Discord Rich Presence shares activity with Discord
 
 **Severity:** Medium (privacy)  
-**Status:** Confirmed in privacy documentation and settings flow
+**Status:** Remediated for fresh installs in PR #5; explicit opt-in remains.
 
-The activity can contain the game mode, map filename and elapsed time. The application sends it through local IPC to Discord, which may display activity on the user's profile. The documented default is ON.
+The activity can contain the game mode, map filename and elapsed time. The application sends it through local IPC to Discord, which may display activity on the user's profile. New installations now default to OFF in both runtime initialization and the launcher. An explicit `settings.ini` value or `--set` override still takes precedence, and users can enable the feature from Settings.
 
-**Recommended remediation**
-- Default OFF on clean installs.
-- Preserve the user's explicit choice across upgrades.
-- Make the setting label explain what is shared and with whom.
-- Ensure disabling immediately clears the published activity and stops reconnect attempts.
+**Remaining verification**
+- Confirm the OFF default on clean installs on all supported platforms.
+- Confirm disabling clears existing activity and prevents reconnect attempts.
+- Keep the setting label and privacy documentation clear about the fields shared with Discord.
 
 ### F-03 — macOS release package uses ad-hoc signing and requires Gatekeeper bypass
 
@@ -96,43 +95,34 @@ The activity can contain the game mode, map filename and elapsed time. The appli
 
 ### F-04 — VFS path checks do not prevent symlink traversal in writable data
 
-**Severity:** High (filesystem boundary; requires reproduction)  
-**Status:** POSIX remediation proposed in PR #4; Windows reparse-point handling remains open.
+**Severity:** High (filesystem boundary)  
+**Status:** POSIX user-data operations remediated in PR #4; Windows reparse points/junctions remain open.
 
-The POSIX VFS refactor uses directory descriptors, `openat`/`fstatat` with no-follow semantics, and descriptor-relative create/delete/copy-up operations. It also rejects hard-linked user files and cross-device subdirectories. Regression cases cover symlinked parents/leaves, hard links, normal nested writes, copy-up and directory enumeration. This is source-level coverage only until the PR's test workflow completes. The Windows path-based fallback remains a separate remediation stage; this PR does not claim Windows reparse-point or junction confinement.
+On POSIX, the VFS now resolves writable user-data paths from a pinned root directory descriptor. Intermediate components are opened with `openat(..., O_NOFOLLOW)`; leaf metadata uses `fstatat(..., AT_SYMLINK_NOFOLLOW)`; file reads/writes, metadata, copy-up, mkdir, delete and user-layer enumeration use descriptor-relative operations. It rejects symlink components, case-folding ambiguities, hard-linked regular files and cross-device subdirectories. Win32 guest file handles store canonical guest paths and reopen through the VFS instead of retaining arbitrary host paths.
 
-`runtime/vfs.c` lexically normalizes guest paths and constrains them to `GUEST_ROOT`. Writes are redirected to `opt.user_dir`, while the installed game directory is read-only. However, host path resolution uses `stat`, `opendir`, `fopen`, `mkdir` and path-based operations. These normally follow symlinks in existing path components.
+Regression cases were added for symlinked parents/leaves, hard links, normal nested writes, copy-up, enumeration and no-user-directory behavior. The tests are source-level coverage only; this repository has not reported an Actions run or verified CI result for the remediation.
 
-If an attacker can place or replace a symlink inside the writable user-data directory, later guest file operations may resolve outside that directory. The guest-relative path check alone does not enforce a host filesystem boundary. The risk also includes time-of-check/time-of-use races between path lookup and open.
+The `_WIN32` VFS fallback remains path-based. This PR does **not** close the Windows reparse-point/junction risk. The installed read-only game layer also retains path-based lookup.
 
-**Recommended remediation**
-- Resolve paths relative to an already-open root directory descriptor.
-- Use `openat`/ `mkdirat` with `O_NOFOLLOW` (and appropriate flags) on POSIX; use handle-based reparse-point-safe operations on Windows.
-- Reject symlinks/reparse points in every path component, not only the final leaf.
-- Avoid check-then-open sequences; validate and open atomically.
-- Add tests with symlinks in parent and leaf components, dangling links, link swaps during access, junctions/reparse points and case-insensitive path collisions.
-- Verify that reads, writes, copy-up, delete and directory enumeration cannot escape the configured roots.
+**Remaining remediation**
+- Replace Windows pathname-based traversal with handle-relative operations rooted at an opened directory, rejecting reparse points at each component.
+- Add Windows tests for junctions, symbolic links, reparse tags and concurrent replacement races.
+- Run the POSIX regression suite on Linux and macOS with sanitizers where supported.
+- Verify that reads, writes, copy-up, delete and directory enumeration cannot escape configured roots.
 
 ### F-05 — Custom JSON parser has incomplete input validation
 
 **Severity:** Medium (robustness / parser attack surface)  
-**Status:** Confirmed parser limitations; exploitability depends on input path
+**Status:** Parser hardening merged in PR #3; fuzzing remains open.
 
-`recomp/json.c` is a small recursive parser used for project configuration and GitHub release metadata. The reviewed implementation:
-- does not enforce complete consumption of the input after the root value;
-- has no explicit input-size, nesting-depth, string-length or element-count limits;
-- advances through `\\u` escapes without checking that four valid hexadecimal digits remain;
-- does not correctly implement UTF-16 surrogate-pair handling for JSON Unicode escapes;
-- accepts malformed number/literal prefixes more permissively than strict JSON.
+`recomp/json.c` now has a length-aware `json_parse_n()` entry point. Production call sites pass actual buffer lengths. Parsing enforces an 8 MiB input cap, 1 MiB decoded-string cap, 100,000-value limit and 64-level nesting limit. It validates complete JSON number/literal grammar, rejects trailing root data, validates raw UTF-8 and Unicode escapes, combines UTF-16 surrogate pairs, and rejects malformed or unpaired surrogates. Object/array storage grows geometrically.
 
-This can result in accepting malformed documents, excessive recursion/allocation, or invalid text. The release API response is network input and should be treated as untrusted even when fetched over HTTPS.
+Regression tests cover valid values, malformed escapes and numbers, invalid UTF-8, trailing data and resource limits. The tests are present in `make test`, but no CI run or full project build has been verified. U+0000 is rejected because the existing public `Json` string representation is NUL-terminated.
 
-**Recommended remediation**
-- Prefer a maintained, tested JSON library already suitable for the project's license/build constraints, or harden the parser.
-- Enforce maximum input bytes, nesting depth, string length and item count.
-- Validate escape syntax, Unicode surrogate pairs, number grammar and trailing bytes.
-- Add strict parser tests and fuzzing with ASan/UBSan.
-- For release metadata, validate required field types and lengths before use.
+**Remaining remediation**
+- Run the parser suite under ASan/UBSan.
+- Add a sustained fuzzing campaign with a checked-in regression corpus.
+- Revisit embedded U+0000 support only if the `Json` string representation gains explicit lengths.
 
 ### F-06 — Inno Setup parser is a large untrusted-input attack surface
 
@@ -186,20 +176,20 @@ The link check and later filesystem operation are separate path-based operations
 ### F-09 — VFS copy-up ignores partial I/O failures
 
 **Severity:** Medium (data integrity)  
-**Status:** Confirmed in reviewed implementation
+**Status:** Core fix merged in PR #2; fault-injection coverage remains open.
 
-`vfs_copy_up()` loops over `fread` and calls `fwrite`, but does not verify each write length, check `ferror(in)`, or make success conditional on successful close of both streams. A disk-full or I/O error can leave a truncated user-layer copy while the operation reports success.
+`vfs_copy_up()` now writes to an exclusively created temporary file beside the destination, checks every read/write and stream error, checks flush/close results, and publishes only after a complete copy. Failed copies remove the temporary file and do not truncate an existing user-layer file. A later descriptor-relative POSIX implementation uses `openat`/no-follow operations and no-replace publication.
 
-**Recommended remediation**
-- Check every read/write result and stream error.
-- Write to a temporary file in the same directory, flush/close successfully, then atomically rename into place.
-- On failure, remove the temporary file and preserve any previous valid user-layer file.
-- Add disk-full, short-write and interrupted-write tests.
+Regression cases cover binary copy, preservation of an existing override, missing source behavior and failed-copy cleanup. Disk-full and deterministic short-write fault injection have not yet been added, and the repository has not exposed a completed CI run.
+
+**Remaining remediation**
+- Add injectable I/O wrappers or a test filesystem that deterministically simulates short writes, disk-full, read errors and close failures.
+- Verify cleanup and preservation of the last known-good file under each injected failure.
 
 ## Supply-chain and platform notes
 
 - The macOS package bundles Homebrew-provided `clang` and `ld64.lld` and recursively copies linked libraries. The build records source/license information, but a pinned, verifiable toolchain and reproducible dependency set would improve confidence.
-- The workflow downloads an AppImage tool from a moving `continuous` release URL. Pin its version and verify its digest.
+- The workflow now pins AppImageTool 1.9.1 and verifies platform-specific SHA-256 digests (PR #6).
 - The project ships GCC/binutils or clang/LLD, SDL3, TinyCC, Capstone, LZMA and other third-party code; maintain a generated SBOM and a repeatable dependency inventory.
 - Unsigned Git commits/releases are not, by themselves, a vulnerability, but they reduce verifiable provenance. Signed tags and signed release manifests are recommended.
 
