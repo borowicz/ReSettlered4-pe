@@ -37,6 +37,7 @@ static char cwd[640] = GUEST_ROOT "\\Exe";
 
 const char *vfs_cwd(void) { return cwd; }
 static bool guest_rel(const char *path, char *rel, size_t n);
+static bool wild_match(const char *pattern, const char *name);
 
 bool vfs_absolute(const char *guest, char *out, size_t n)
 {
