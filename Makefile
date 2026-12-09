@@ -329,9 +329,9 @@ json-fuzz: $(JSON_FUZZER)
 json-fuzz-smoke: $(JSON_FUZZER)
 	@mkdir -p $(BUILD)/json-corpus
 	@printf '%s' '{"enabled":true,"items":[1,2,3],"label":"hello"}' > $(BUILD)/json-corpus/valid-object
-	@printf '%s' '"\\uD83D\\uDE80"' > $(BUILD)/json-corpus/unicode-surrogate
+	@printf '%s' '"\uD83D\uDE80"' > $(BUILD)/json-corpus/unicode-surrogate
 	@printf '%s' '{"broken":[1,2,}' > $(BUILD)/json-corpus/trailing-comma
-	@printf '%s' '"\\uD800"' > $(BUILD)/json-corpus/unpaired-surrogate
+	@printf '%s' '"\uD800"' > $(BUILD)/json-corpus/unpaired-surrogate
 	$(JSON_FUZZER) -max_total_time=20 -timeout=2 -rss_limit_mb=1024 \
 		-max_len=1048576 -seed=20261209 -print_final_stats=1 $(BUILD)/json-corpus
 
