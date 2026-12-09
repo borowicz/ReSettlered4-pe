@@ -301,15 +301,23 @@ static uint8_t *read_block(Setup *s, uint64_t *off, size_t *size)
         SizeT dl = cap - len, sl = n - in;
         ELzmaStatus st;
         SRes r = LzmaDec_DecodeToBuf(&dec, out + len, &dl, raw + in, &sl, LZMA_FINISH_ANY, &st);
-        bool full = dl == cap - len;
-        len += dl, in += sl;
-        if (r != SZ_OK) {
+        if (r != SZ_OK || dl > cap - len || sl > n - in) {
             LzmaDec_Free(&dec, &lzma_allocator);
             fail(s, "a header block of the installer does not unpack (LZMA error %d)", (int)r);
             goto bad;
         }
-        if (st == LZMA_STATUS_FINISHED_WITH_MARK || !full)
+        bool full = dl == cap - len;
+        bool progressed = dl != 0 || sl != 0;
+        len += dl;
+        in += sl;
+        if (st == LZMA_STATUS_FINISHED_WITH_MARK ||
+            (!full && st == LZMA_STATUS_MAYBE_FINISHED_WITHOUT_MARK))
             break;
+        if (!full || !progressed) {
+            LzmaDec_Free(&dec, &lzma_allocator);
+            fail(s, "a header block of the installer has a truncated or stalled LZMA stream");
+            goto bad;
+        }
     }
     LzmaDec_Free(&dec, &lzma_allocator);
     free(raw);
@@ -430,6 +438,8 @@ static char *utf8_string(Reader *r)
  * without the quotes and with '' as a quote. How many, 0 if s is no such call. */
 static int call_args(const char *s, const char *name, char args[][ARG_LEN], int max)
 {
+    if (!s || !name || !args || max <= 0)
+        return 0;
     size_t k = strlen(name);
     while (*s == ' ')
         s++;
@@ -440,6 +450,7 @@ static int call_args(const char *s, const char *name, char args[][ARG_LEN], int 
         while (*s == ' ')
             s++;
         char *o = args[n], *end = o + ARG_LEN - 1;
+        bool truncated = false;
         if (*s == '\'') {
             for (s++;; s++) {
                 if (!*s)
@@ -448,12 +459,19 @@ static int call_args(const char *s, const char *name, char args[][ARG_LEN], int 
                     break;
                 if (o < end)
                     *o++ = *s;
+                else
+                    truncated = true;
             }
         } else {
-            for (; *s && *s != ',' && *s != ')' && *s != ' '; s++)
+            for (; *s && *s != ',' && *s != ')' && *s != ' '; s++) {
                 if (o < end)
                     *o++ = *s;
+                else
+                    truncated = true;
+            }
         }
+        if (truncated)
+            return 0;
         *o = 0;
         n++;
         while (*s == ' ')
@@ -488,7 +506,9 @@ static bool safe_path(char *p)
     for (char *c = p; *c; c++)
         if (*c == '\\')
             *c = '/';
-    if (!*p || *p == '/' || strchr(p, ':'))
+    size_t length = strlen(p);
+    if (!length || p[0] == '/' || p[length - 1] == '/' ||
+        strchr(p, ':') || length >= ARG_LEN)
         return false;
     for (const char *c = p; *c;) {
         size_t n = strcspn(c, "/");
@@ -555,8 +575,11 @@ static bool read_headers(Setup *s, Unpack *u)
         count[i] = u32(&r);
     take(&r, 87);
     const uint8_t *flags = take(&r, 6);
-    if (r.bad || count[7] > 1000000 || count[8] > 1000000)
+    if (r.bad)
         return fail(s, "the installer's setup header does not read as Inno Setup 5.6.2 (u)");
+    for (size_t i = 0; i < SDL_arraysize(count); i++)
+        if (count[i] > 1000000u)
+            return fail(s, "the installer's setup header declares too many entries");
     if (flags[4] & 0x10)
         return fail(s, "the installer is encrypted");
     for (uint32_t i = 0; i < count[0] && !r.bad; i++)
