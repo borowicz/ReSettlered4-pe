@@ -17,14 +17,14 @@ This page defines the design and acceptance criteria for the Windows remediation
 - Perform reads, writes, metadata, deletion, directory creation, enumeration and copy-up from validated handles, not reconstructed user-data paths.
 - Fail closed when handle-relative operations or the required metadata query are unavailable. Do not silently fall back to the current path-based implementation.
 
-The root path comes from host configuration through opt.user_dir, not from a guest path. Its initial acquisition is a separate trust boundary: the configured root must itself be checked for a reparse point, and the application must document that the parent path used to acquire this host-configured root is trusted. CreateFileW with FILE_FLAG_OPEN_REPARSE_POINT prevents following a reparse point at the final component; it does not, by itself, prove that no earlier component in the supplied absolute path was redirected. Do not claim stronger root-path protection than the API provides.
+The root path comes from host configuration through opt.user_dir, not from a guest path. Its initial acquisition is a separate trust boundary: open the final root component with FILE_OPEN_REPARSE_POINT and reject a reparse-point root. The parent path used to acquire this host-configured root is trusted configuration; component-by-component confinement starts once the root handle exists. Do not claim that the initial absolute path is protected against redirects in its earlier components.
 
 ## Win32 / NT implementation strategy
 
 ### Root and child handles
 
 1. Convert the host-provided opt.user_dir UTF-8 path to UTF-16.
-2. Open the configured root as a directory and request FILE_FLAG_OPEN_REPARSE_POINT. Validate the returned handle with GetFileInformationByHandleEx(FileAttributeTagInfo) and reject a root that is not a directory or has FILE_ATTRIBUTE_REPARSE_POINT. This protects the final root component; the host-configured parent path remains a trusted input boundary.
+2. Open the configured root with NtCreateFile using a fully qualified NT path, a null RootDirectory, and FILE_OPEN_REPARSE_POINT. Do not combine FILE_OPEN_REPARSE_POINT with FILE_DIRECTORY_FILE; validate the returned handle with GetFileInformationByHandleEx(FileAttributeTagInfo) and reject a root that is not a directory or has FILE_ATTRIBUTE_REPARSE_POINT. This also supplies a directory handle from NtCreateFile, matching the documented RootDirectory prerequisite for subsequent relative opens. The final root component is protected; the host-configured parent path remains a trusted input boundary.
 3. Resolve each guest child name as a single component relative to the current directory handle through NtCreateFile, with OBJECT_ATTRIBUTES.RootDirectory set to that handle.
 4. For existing children, use FILE_OPEN_REPARSE_POINT so the final component is opened as the reparse-point object itself. Query the returned handle with GetFileInformationByHandleEx(FileAttributeTagInfo) and reject FILE_ATTRIBUTE_REPARSE_POINT. Also verify the expected object type.
 5. Keep the root volume identity and reject descendants on another volume. For regular files, also require a link count of one to prevent an outside hard-link alias from being accessed through the user tree.
