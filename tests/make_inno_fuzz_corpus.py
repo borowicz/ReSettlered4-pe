@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Generate a small structural corpus for the Inno Setup parser fuzzer."""
+"""Generate a structural PE/Inno corpus without shipping a proprietary installer."""
 from __future__ import annotations
 
+import hashlib
 import pathlib
 import struct
 import sys
@@ -16,19 +17,29 @@ def put32(buf: bytearray, offset: int, value: int) -> None:
     struct.pack_into("<I", buf, offset, value)
 
 
+def put64(buf: bytearray, offset: int, value: int) -> None:
+    struct.pack_into("<Q", buf, offset, value)
+
+
+def utf16_string(value: str) -> bytes:
+    encoded = value.encode("utf-16le")
+    return struct.pack("<I", len(encoded)) + encoded
+
+
 def add_header_block(payload: bytes) -> bytes:
-    # Inno stores each <=4096-byte piece as CRC32 + bytes. The outer
-    # 9-byte descriptor has its own CRC over stored-size plus compression flag.
-    if payload:
-        stored = struct.pack("<I", zlib.crc32(payload)) + payload
-    else:
-        stored = b""
+    # Each <=4096-byte stored piece is preceded by CRC32. The 9-byte block
+    # descriptor has a separate CRC over stored-size plus compression flag.
+    pieces = []
+    for offset in range(0, len(payload), 4096):
+        piece = payload[offset:offset + 4096]
+        pieces.append(struct.pack("<I", zlib.crc32(piece)) + piece)
+    stored = b"".join(pieces)
     descriptor = struct.pack("<IB", len(stored), 0)
     return struct.pack("<I", zlib.crc32(descriptor)) + descriptor + stored
 
 
-def pe_without_resource() -> bytes:
-    buf = bytearray(4096)
+def pe_prefix(buffer_size: int, section_size: int = 0x800) -> bytearray:
+    buf = bytearray(buffer_size)
     buf[:2] = b"MZ"
     put32(buf, 0x3C, 0x80)
     buf[0x80:0x84] = b"PE\0\0"
@@ -39,33 +50,15 @@ def pe_without_resource() -> bytes:
     put16(buf, opt, 0x10B)
     put32(buf, opt + 96 + 2 * 8, 0x1000)  # resource directory RVA
     section = opt + 224
-    put32(buf, section + 8, 0x400)        # virtual size
-    put32(buf, section + 12, 0x1000)     # virtual address
-    put32(buf, section + 16, 0x400)     # raw size
-    put32(buf, section + 20, 0x400)     # raw file offset
-    return bytes(buf)
+    put32(buf, section + 8, section_size)   # virtual size
+    put32(buf, section + 12, 0x1000)        # virtual address
+    put32(buf, section + 16, section_size)  # raw size
+    put32(buf, section + 20, 0x400)         # raw file offset
+    return buf
 
 
-def pe_with_empty_inno_headers() -> bytes:
-    # A structurally valid PE resource tree and Inno offset table whose header
-    # blocks describe an empty file/data list. It reaches the GOG entry parser
-    # without creating files; find_game_files then rejects the empty game list.
-    buf = bytearray(0x1000)
-    buf[:2] = b"MZ"
-    put32(buf, 0x3C, 0x80)
-    buf[0x80:0x84] = b"PE\0\0"
-    put16(buf, 0x84, 0x14C)
-    put16(buf, 0x86, 1)
-    put16(buf, 0x94, 224)
-    opt = 0x98
-    put16(buf, opt, 0x10B)
-    put32(buf, opt + 96 + 2 * 8, 0x1000)
-    section = opt + 224
-    put32(buf, section + 8, 0x800)
-    put32(buf, section + 12, 0x1000)
-    put32(buf, section + 16, 0x800)
-    put32(buf, section + 20, 0x400)
-
+def add_resource_and_offset_table(buf: bytearray, headers_offset: int,
+                                  data_offset: int) -> None:
     # Resource directory root: RT_RCDATA (10) -> resource id 11111 -> data.
     base = 0x400
     put16(buf, base + 14, 1)
@@ -87,28 +80,73 @@ def pe_with_empty_inno_headers() -> bytes:
     table = bytearray(44)
     table[:12] = bytes([ord("r"), ord("D"), ord("l"), ord("P"), ord("t"), ord("S"),
                         0xCD, 0xE6, 0xD7, 0x7B, 0x0B, 0x2A])
-    headers_offset = 0x800
-    data_offset = 0x900
     put32(table, 32, headers_offset)
     put32(table, 36, data_offset)
     put32(table, 40, zlib.crc32(table[:40]))
     buf[0x500:0x500 + len(table)] = table
 
+
+def pe_without_resource() -> bytes:
+    return bytes(pe_prefix(4096, section_size=0x400))
+
+
+def pe_with_empty_inno_headers() -> bytes:
+    headers_offset = 0x800
+    data_offset = 0x1200
+    buf = pe_prefix(data_offset)
+    add_resource_and_offset_table(buf, headers_offset, data_offset)
     version = b"Inno Setup Setup Data (5.6.2) (u)"
     buf[headers_offset:headers_offset + len(version)] = version
-    cursor = headers_offset + 64
 
-    # 34 length-prefixed empty strings, 16 zero counts, fixed fields and flags.
-    first_header = b"\0\0\0\0" * 34 + b"\0" * (16 * 4 + 87 + 6)
-    block1 = add_header_block(first_header)
-    block2 = add_header_block(b"")
-    end = cursor + len(block1) + len(block2)
-    if end > len(buf):
-        buf.extend(b"\0" * (end - len(buf)))
-    buf[cursor:cursor + len(block1)] = block1
-    cursor += len(block1)
-    buf[cursor:cursor + len(block2)] = block2
-    return bytes(buf[:cursor + len(block2)])
+    first_header = (b"\0\0\0\0" * 34 +
+                    b"\0" * (16 * 4 + 87 + 6))
+    blocks = add_header_block(first_header) + add_header_block(b"")
+    block_start = headers_offset + 64
+    buf[block_start:block_start + len(blocks)] = blocks
+    return bytes(buf)
+
+
+def pe_with_minimal_gog_file() -> bytes:
+    content = b"fuzz-seed"
+    packed = zlib.compress(content)
+    digest = hashlib.md5(content).hexdigest()
+
+    check = utf16_string("check_if_install('en-US#')")
+    after = utf16_string(f"after_install('{digest}', '{len(packed)}', '{len(content)}')")
+    before = utf16_string(f"before_install('{digest}', 'Exe/Fuzz.bin', '1')")
+
+    # The 5.6.2 file entry consists of seven length-prefixed strings, three
+    # script strings, 20 fixed bytes, a data-entry location and a 19-byte tail.
+    file_entry = (b"\0\0\0\0" * 7 + check + after + before +
+                  b"\0" * 20 + struct.pack("<I", 0) + b"\0" * 19)
+    counts = [0] * 16
+    counts[7] = 1  # one file entry
+    counts[8] = 1  # one data entry
+    first_header = (b"\0\0\0\0" * 34 + struct.pack("<16I", *counts) +
+                    b"\0" * 87 + b"\0" * 6 + file_entry)
+
+    data_entry = bytearray(74)
+    put32(data_entry, 8, 0)                # chunk offset relative to data_start
+    put64(data_entry, 12, 0)               # offset inside chunk
+    put64(data_entry, 20, len(packed))    # packed byte count
+    put16(data_entry, 72, 0)              # no unsupported data flags
+
+    headers_offset = 0x800
+    data_offset = 0x1200
+    buf = pe_prefix(data_offset + 4 + len(packed))
+    add_resource_and_offset_table(buf, headers_offset, data_offset)
+
+    version = b"Inno Setup Setup Data (5.6.2) (u)"
+    buf[headers_offset:headers_offset + len(version)] = version
+    blocks = add_header_block(first_header) + add_header_block(bytes(data_entry))
+    block_start = headers_offset + 64
+    buf[block_start:block_start + len(blocks)] = blocks
+
+    # A supported GOG data part: magic + a complete zlib stream. The parser
+    # inflates it in memory and verifies both part and whole-file MD5 values.
+    buf[data_offset:data_offset + 4] = b"zlb\x1a"
+    buf[data_offset + 4:data_offset + 4 + len(packed)] = packed
+    return bytes(buf)
 
 
 def main() -> None:
@@ -120,6 +158,7 @@ def main() -> None:
         "pe-truncated": pe_without_resource()[:0x1A0],
         "pe-no-resource": pe_without_resource(),
         "inno-empty-file-list": pe_with_empty_inno_headers(),
+        "inno-valid-single-file": pe_with_minimal_gog_file(),
     }
     for name, data in seeds.items():
         (destination / name).write_bytes(data)
