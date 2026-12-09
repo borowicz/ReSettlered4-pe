@@ -9,6 +9,7 @@
 #include <string.h>
 #include <errno.h>
 #include <dirent.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -123,6 +124,19 @@ int main(void)
           "failed copy-up leaves no partial destination");
     check(directory_entries(user) == 1,
           "failed copy-up removes its temporary file");
+
+    const char exclusive_guest[] = "C:\\Settlers4\\exclusive.dat";
+    char exclusive_path[512];
+    snprintf(exclusive_path, sizeof exclusive_path, "%s/exclusive.dat", user);
+    int exclusive_fd = vfs_open(exclusive_guest, VFS_OPEN_NEW);
+    check(exclusive_fd >= 0, "exclusive create succeeds for a new file");
+    static const char exclusive_bytes[] = "first writer wins";
+    check(write(exclusive_fd, exclusive_bytes, sizeof exclusive_bytes - 1) ==
+          (ssize_t)(sizeof exclusive_bytes - 1), "write exclusive file");
+    check(close(exclusive_fd) == 0, "close exclusive file");
+    check(vfs_open(exclusive_guest, VFS_OPEN_NEW) < 0,
+          "exclusive create does not overwrite an existing file");
+    expect_bytes(exclusive_path, exclusive_bytes, sizeof exclusive_bytes - 1);
 
     check(unlink(source) == 0, "remove game fixture");
     check(unlink(destination) == 0, "remove user fixture");
