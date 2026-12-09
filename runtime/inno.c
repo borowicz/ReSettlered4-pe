@@ -949,12 +949,22 @@ bool inno_fuzz_parse_bytes(const uint8_t *bytes, size_t length)
             const GameFile *game = &unpacked.game[i];
             if (!game->english)
                 continue;
+
+            Md5 whole;
+            md5_init(&whole);
             for (int k = 0; k < game->nparts; k++) {
                 const Part *part = &unpacked.parts[game->first + k];
                 if (!read_part(&setup, &unpacked, game, part)) {
                     ok = false;
                     break;
                 }
+                md5_update(&whole, unpacked.part, (size_t)part->size);
+            }
+            if (ok) {
+                char actual[33];
+                md5_hex(&whole, actual);
+                if (strcmp(actual, game->md5))
+                    ok = false;
             }
         }
     }
