@@ -9,6 +9,10 @@
 #include <strings.h>
 #include <sys/stat.h>
 #ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <winternl.h>
+#include <wchar.h>
 #include <fcntl.h>
 #include <io.h>
 #include <process.h>
@@ -755,77 +759,628 @@ static bool list_user_into(const char *guest_dir, const char *pattern,
     return ok;
 }
 
-#else /* _WIN32: path-based fallback; hardened reparse-point handling is separate. */
+#else /* _WIN32: handle-relative user-data access. */
 
-static bool legacy_lookup(const char *guest, char *host, size_t n)
-{
-    char rel[600];
-    if (!guest_rel(guest, rel, sizeof rel))
-        return false;
-    if (opt.user_dir && match_path(opt.user_dir, rel, host, n))
-        return true;
-    return match_path(opt.game_dir, rel, host, n);
-}
+#ifndef FILE_OPEN_REPARSE_POINT
+#define FILE_OPEN_REPARSE_POINT 0x00200000
+#endif
+#ifndef FILE_DIRECTORY_FILE
+#define FILE_DIRECTORY_FILE 0x00000001
+#endif
+#ifndef FILE_NON_DIRECTORY_FILE
+#define FILE_NON_DIRECTORY_FILE 0x00000040
+#endif
+#ifndef FILE_SYNCHRONOUS_IO_NONALERT
+#define FILE_SYNCHRONOUS_IO_NONALERT 0x00000020
+#endif
+#ifndef FILE_OPEN
+#define FILE_OPEN 0x00000001
+#endif
+#ifndef FILE_CREATE
+#define FILE_CREATE 0x00000002
+#endif
+#ifndef OBJ_CASE_INSENSITIVE
+#define OBJ_CASE_INSENSITIVE 0x00000040
+#endif
 
-static void legacy_make_dirs(char *path)
-{
-    for (char *p = path + 1; *p; p++)
-        if (*p == '/') {
-            *p = 0;
-            mkdir(path);
-            *p = '/';
-        }
-}
+typedef NTSTATUS (NTAPI *VfsNtCreateFileFn)(
+    PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES, PIO_STATUS_BLOCK,
+    PLARGE_INTEGER, ULONG, ULONG, ULONG, ULONG, PVOID, ULONG);
 
-static bool legacy_write_path(const char *guest, char *host, size_t n)
+static VfsNtCreateFileFn vfs_nt_create_file;
+
+static bool win_nt_init(void)
 {
-    char rel[600];
-    if (!opt.user_dir || !guest_rel(guest, rel, sizeof rel))
+    static bool tried;
+    if (!tried) {
+        tried = true;
+        HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+        if (ntdll)
+            vfs_nt_create_file = (VfsNtCreateFileFn)GetProcAddress(ntdll, "NtCreateFile");
+    }
+    if (!vfs_nt_create_file) {
+        errno = ENOSYS;
         return false;
-    int len = snprintf(host, n, "%s/%s", opt.user_dir, rel);
-    if (len < 0 || (size_t)len >= n)
-        return false;
-    legacy_make_dirs(host);
+    }
     return true;
+}
+
+static void win_nt_errno(NTSTATUS status)
+{
+    switch ((uint32_t)status) {
+    case 0xC000000Fu: /* STATUS_NO_SUCH_FILE */
+    case 0xC0000034u: /* STATUS_OBJECT_NAME_NOT_FOUND */
+    case 0xC000003Au: /* STATUS_OBJECT_PATH_NOT_FOUND */
+        errno = ENOENT;
+        break;
+    case 0xC0000035u: /* STATUS_OBJECT_NAME_COLLISION */
+        errno = EEXIST;
+        break;
+    case 0xC0000022u: /* STATUS_ACCESS_DENIED */
+        errno = EACCES;
+        break;
+    case 0xC0000043u: /* STATUS_SHARING_VIOLATION */
+        errno = EBUSY;
+        break;
+    case 0xC0000103u: /* STATUS_NOT_A_DIRECTORY */
+        errno = ENOTDIR;
+        break;
+    case 0xC00000BAu: /* STATUS_FILE_IS_A_DIRECTORY */
+        errno = EISDIR;
+        break;
+    case 0xC000050Bu: /* STATUS_REPARSE_POINT_ENCOUNTERED */
+        errno = ELOOP;
+        break;
+    case 0xC000007Fu: /* STATUS_DISK_FULL */
+        errno = ENOSPC;
+        break;
+    case 0xC000009Au: /* STATUS_INSUFFICIENT_RESOURCES */
+        errno = ENOMEM;
+        break;
+    case 0xC000000Du: /* STATUS_INVALID_PARAMETER */
+        errno = EINVAL;
+        break;
+    default:
+        errno = EIO;
+        break;
+    }
+}
+
+static void win_error_errno(DWORD error)
+{
+    switch (error) {
+    case ERROR_FILE_NOT_FOUND:
+    case ERROR_PATH_NOT_FOUND:
+        errno = ENOENT;
+        break;
+    case ERROR_FILE_EXISTS:
+    case ERROR_ALREADY_EXISTS:
+        errno = EEXIST;
+        break;
+    case ERROR_ACCESS_DENIED:
+        errno = EACCES;
+        break;
+    case ERROR_SHARING_VIOLATION:
+        errno = EBUSY;
+        break;
+    case ERROR_DISK_FULL:
+        errno = ENOSPC;
+        break;
+    case ERROR_DIR_NOT_EMPTY:
+        errno = ENOTEMPTY;
+        break;
+    default:
+        errno = EIO;
+        break;
+    }
+}
+
+static bool win_utf8_wide(const char *text, WCHAR *wide, size_t capacity)
+{
+    if (!text || !wide || !capacity || capacity > INT_MAX) {
+        errno = EINVAL;
+        return false;
+    }
+    int count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text, -1,
+                                    wide, (int)capacity);
+    if (!count) {
+        win_error_errno(GetLastError());
+        return false;
+    }
+    return true;
+}
+
+/* opt.user_dir is host configuration. Its parent path is trusted; the final
+ * configured root component is opened without following a reparse point. */
+static bool win_nt_root_name(const char *path, WCHAR *nt_name, size_t capacity)
+{
+    WCHAR input[32760], full[32760];
+    if (!win_utf8_wide(path, input, sizeof input / sizeof *input))
+        return false;
+
+    DWORD count = GetFullPathNameW(input, (DWORD)(sizeof full / sizeof *full),
+                                   full, NULL);
+    if (!count || count >= sizeof full / sizeof *full) {
+        win_error_errno(GetLastError());
+        return false;
+    }
+    for (WCHAR *p = full; *p; p++)
+        if (*p == L'/')
+            *p = L'\\';
+
+    const WCHAR *suffix = NULL;
+    const WCHAR *prefix = L"\\??\\";
+    size_t prefix_len = 4;
+    if (!wcsncmp(full, L"\\\\?\\UNC\\", 8)) {
+        prefix = L"\\??\\UNC\\";
+        prefix_len = 8;
+        suffix = full + 8;
+    } else if (!wcsncmp(full, L"\\\\?\\", 4)) {
+        suffix = full + 4;
+    } else if (full[0] == L'\\' && full[1] == L'\\') {
+        prefix = L"\\??\\UNC\\";
+        prefix_len = 8;
+        suffix = full + 2;
+    } else if (full[1] == L':' && full[2] == L'\\') {
+        suffix = full;
+    } else {
+        errno = EINVAL;
+        return false;
+    }
+
+    size_t suffix_len = wcslen(suffix);
+    if (prefix_len + suffix_len + 1 > capacity ||
+        prefix_len + suffix_len > USHRT_MAX / sizeof(WCHAR)) {
+        errno = ENAMETOOLONG;
+        return false;
+    }
+    memcpy(nt_name, prefix, prefix_len * sizeof(WCHAR));
+    memcpy(nt_name + prefix_len, suffix, (suffix_len + 1) * sizeof(WCHAR));
+    return true;
+}
+
+static HANDLE win_nt_create(HANDLE root, const WCHAR *name, ACCESS_MASK access,
+                            ULONG disposition, ULONG options, ULONG attributes,
+                            ULONG share)
+{
+    if (!win_nt_init())
+        return INVALID_HANDLE_VALUE;
+    if (!name || !name[0]) {
+        errno = EINVAL;
+        return INVALID_HANDLE_VALUE;
+    }
+
+    size_t chars = wcslen(name);
+    if (chars > USHRT_MAX / sizeof(WCHAR)) {
+        errno = ENAMETOOLONG;
+        return INVALID_HANDLE_VALUE;
+    }
+
+    UNICODE_STRING unicode;
+    unicode.Buffer = (PWSTR)name;
+    unicode.Length = (USHORT)(chars * sizeof(WCHAR));
+    unicode.MaximumLength = unicode.Length;
+
+    OBJECT_ATTRIBUTES object;
+    memset(&object, 0, sizeof object);
+    object.Length = sizeof object;
+    object.RootDirectory = root;
+    object.ObjectName = &unicode;
+    object.Attributes = OBJ_CASE_INSENSITIVE;
+
+    IO_STATUS_BLOCK io;
+    memset(&io, 0, sizeof io);
+    HANDLE handle = INVALID_HANDLE_VALUE;
+    NTSTATUS status = vfs_nt_create_file(
+        &handle, access | SYNCHRONIZE, &object, &io, NULL, attributes, share,
+        disposition, options | FILE_SYNCHRONOUS_IO_NONALERT, NULL, 0);
+    if (status < 0) {
+        win_nt_errno(status);
+        return INVALID_HANDLE_VALUE;
+    }
+    return handle;
+}
+
+static bool win_handle_info(HANDLE handle, BY_HANDLE_FILE_INFORMATION *info)
+{
+    if (!GetFileInformationByHandle(handle, info)) {
+        win_error_errno(GetLastError());
+        return false;
+    }
+    return true;
+}
+
+static bool win_check_handle(HANDLE handle, DWORD volume, int directory_mode,
+                             BY_HANDLE_FILE_INFORMATION *info)
+{
+    BY_HANDLE_FILE_INFORMATION local;
+    if (!info)
+        info = &local;
+    if (!win_handle_info(handle, info))
+        return false;
+
+    if (info->dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) {
+        errno = ELOOP;
+        return false;
+    }
+    if (info->dwVolumeSerialNumber != volume) {
+        errno = EXDEV;
+        return false;
+    }
+
+    bool is_directory = (info->dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+    if (directory_mode == 1 && !is_directory) {
+        errno = ENOTDIR;
+        return false;
+    }
+    if (directory_mode == 0 && is_directory) {
+        errno = EISDIR;
+        return false;
+    }
+    if (!is_directory && info->nNumberOfLinks != 1) {
+        errno = EMLINK;
+        return false;
+    }
+    if (info->dwFileAttributes & FILE_ATTRIBUTE_DEVICE) {
+        errno = EACCES;
+        return false;
+    }
+    return true;
+}
+
+static HANDLE win_open_user_root(DWORD *volume)
+{
+    if (!opt.user_dir || !opt.user_dir[0]) {
+        errno = EINVAL;
+        return INVALID_HANDLE_VALUE;
+    }
+
+    WCHAR name[32760];
+    if (!win_nt_root_name(opt.user_dir, name, sizeof name / sizeof *name))
+        return INVALID_HANDLE_VALUE;
+
+    HANDLE root = win_nt_create(
+        NULL, name,
+        FILE_READ_ATTRIBUTES | FILE_LIST_DIRECTORY | FILE_TRAVERSE |
+            FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY,
+        FILE_OPEN, FILE_OPEN_REPARSE_POINT, FILE_ATTRIBUTE_NORMAL,
+        FILE_SHARE_READ | FILE_SHARE_WRITE);
+    if (root == INVALID_HANDLE_VALUE)
+        return root;
+
+    BY_HANDLE_FILE_INFORMATION info;
+    if (!win_handle_info(root, &info)) {
+        CloseHandle(root);
+        return INVALID_HANDLE_VALUE;
+    }
+    if (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) {
+        CloseHandle(root);
+        errno = ELOOP;
+        return INVALID_HANDLE_VALUE;
+    }
+    if (!(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+        CloseHandle(root);
+        errno = ENOTDIR;
+        return INVALID_HANDLE_VALUE;
+    }
+    if (volume)
+        *volume = info.dwVolumeSerialNumber;
+    return root;
+}
+
+static bool win_component_wide(const char *component, WCHAR *wide, size_t capacity)
+{
+    if (!component || !component[0] || strchr(component, '/') ||
+        strchr(component, '\\') || strchr(component, ':')) {
+        errno = EINVAL;
+        return false;
+    }
+    if (!win_utf8_wide(component, wide, capacity))
+        return false;
+    if (!wide[0] || !wcscmp(wide, L".") || !wcscmp(wide, L"..")) {
+        errno = EINVAL;
+        return false;
+    }
+    return true;
+}
+
+static HANDLE win_open_directory_component(HANDLE parent, const WCHAR *name,
+                                           DWORD volume)
+{
+    HANDLE child = win_nt_create(
+        parent, name,
+        FILE_READ_ATTRIBUTES | FILE_LIST_DIRECTORY | FILE_TRAVERSE |
+            FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY,
+        FILE_OPEN, FILE_OPEN_REPARSE_POINT, FILE_ATTRIBUTE_NORMAL,
+        FILE_SHARE_READ | FILE_SHARE_WRITE);
+    if (child == INVALID_HANDLE_VALUE)
+        return child;
+
+    if (!win_check_handle(child, volume, 1, NULL)) {
+        CloseHandle(child);
+        return INVALID_HANDLE_VALUE;
+    }
+    return child;
+}
+
+static HANDLE win_create_directory_component(HANDLE parent, const WCHAR *name,
+                                              DWORD volume)
+{
+    HANDLE child = win_nt_create(
+        parent, name,
+        FILE_READ_ATTRIBUTES | FILE_LIST_DIRECTORY | FILE_TRAVERSE |
+            FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY,
+        FILE_CREATE, FILE_DIRECTORY_FILE, FILE_ATTRIBUTE_DIRECTORY,
+        FILE_SHARE_READ | FILE_SHARE_WRITE);
+    if (child == INVALID_HANDLE_VALUE)
+        return child;
+
+    if (!win_check_handle(child, volume, 1, NULL)) {
+        CloseHandle(child);
+        return INVALID_HANDLE_VALUE;
+    }
+    return child;
+}
+
+/* Returns an open handle to the parent directory and a UTF-8 final component.
+ * Directory handles omit FILE_SHARE_DELETE so the opened chain cannot be
+ * renamed or replaced while an operation is using it. */
+static HANDLE win_open_user_parent(const char *guest, bool create_dirs,
+                                   char *leaf, size_t leaf_size, DWORD *volume)
+{
+    char rel[600];
+    if (!opt.user_dir || !guest_rel(guest, rel, sizeof rel)) {
+        errno = EINVAL;
+        return INVALID_HANDLE_VALUE;
+    }
+
+    if (!rel[0]) {
+        if (leaf_size)
+            leaf[0] = 0;
+        return win_open_user_root(volume);
+    }
+
+    char *last = strrchr(rel, '/');
+    char *leaf_name = rel;
+    if (last) {
+        *last = 0;
+        leaf_name = last + 1;
+    }
+    if (!leaf_name[0] || strlen(leaf_name) >= leaf_size) {
+        errno = ENAMETOOLONG;
+        return INVALID_HANDLE_VALUE;
+    }
+    snprintf(leaf, leaf_size, "%s", leaf_name);
+
+    DWORD root_volume = 0;
+    HANDLE directory = win_open_user_root(&root_volume);
+    if (directory == INVALID_HANDLE_VALUE)
+        return directory;
+
+    if (last) {
+        char *save = NULL;
+        for (char *part = strtok_r(rel, "/", &save); part;
+             part = strtok_r(NULL, "/", &save)) {
+            WCHAR name[600];
+            if (!win_component_wide(part, name, sizeof name / sizeof *name)) {
+                CloseHandle(directory);
+                return INVALID_HANDLE_VALUE;
+            }
+
+            HANDLE next = win_open_directory_component(directory, name, root_volume);
+            if (next == INVALID_HANDLE_VALUE && create_dirs && errno == ENOENT) {
+                next = win_create_directory_component(directory, name, root_volume);
+                if (next == INVALID_HANDLE_VALUE && errno == EEXIST)
+                    next = win_open_directory_component(directory, name, root_volume);
+            }
+            if (next == INVALID_HANDLE_VALUE) {
+                CloseHandle(directory);
+                return INVALID_HANDLE_VALUE;
+            }
+            CloseHandle(directory);
+            directory = next;
+        }
+    }
+
+    if (volume)
+        *volume = root_volume;
+    return directory;
+}
+
+static HANDLE win_open_user_directory(const char *guest, DWORD *volume)
+{
+    char leaf[600];
+    DWORD root_volume = 0;
+    HANDLE parent = win_open_user_parent(guest, false, leaf, sizeof leaf, &root_volume);
+    if (parent == INVALID_HANDLE_VALUE)
+        return parent;
+
+    if (!leaf[0]) {
+        if (volume)
+            *volume = root_volume;
+        return parent;
+    }
+
+    WCHAR name[600];
+    if (!win_component_wide(leaf, name, sizeof name / sizeof *name)) {
+        CloseHandle(parent);
+        return INVALID_HANDLE_VALUE;
+    }
+    HANDLE directory = win_open_directory_component(parent, name, root_volume);
+    CloseHandle(parent);
+    if (directory != INVALID_HANDLE_VALUE && volume)
+        *volume = root_volume;
+    return directory;
+}
+
+static HANDLE win_open_user_object(const char *guest, bool create_dirs,
+                                   bool create_file, bool exclusive,
+                                   ACCESS_MASK access, bool allow_directory,
+                                   bool truncate)
+{
+    char leaf[600];
+    DWORD volume = 0;
+    HANDLE parent = win_open_user_parent(guest, create_dirs, leaf, sizeof leaf, &volume);
+    if (parent == INVALID_HANDLE_VALUE)
+        return parent;
+    if (!leaf[0]) {
+        CloseHandle(parent);
+        errno = EISDIR;
+        return INVALID_HANDLE_VALUE;
+    }
+
+    WCHAR name[600];
+    if (!win_component_wide(leaf, name, sizeof name / sizeof *name)) {
+        CloseHandle(parent);
+        return INVALID_HANDLE_VALUE;
+    }
+
+    const ULONG open_options = FILE_OPEN_REPARSE_POINT;
+    const ULONG create_options = FILE_NON_DIRECTORY_FILE;
+    const ULONG share = FILE_SHARE_READ | FILE_SHARE_WRITE;
+    HANDLE file;
+    if (exclusive) {
+        file = win_nt_create(parent, name, access, FILE_CREATE, create_options,
+                             FILE_ATTRIBUTE_NORMAL, share);
+    } else {
+        file = win_nt_create(parent, name, access, FILE_OPEN, open_options,
+                             FILE_ATTRIBUTE_NORMAL, share);
+        if (file == INVALID_HANDLE_VALUE && create_file && errno == ENOENT) {
+            file = win_nt_create(parent, name, access, FILE_CREATE, create_options,
+                                 FILE_ATTRIBUTE_NORMAL, share);
+            if (file == INVALID_HANDLE_VALUE && errno == EEXIST)
+                file = win_nt_create(parent, name, access, FILE_OPEN, open_options,
+                                     FILE_ATTRIBUTE_NORMAL, share);
+        }
+    }
+
+    if (file != INVALID_HANDLE_VALUE) {
+        if (!win_check_handle(file, volume, allow_directory ? -1 : 0, NULL)) {
+            CloseHandle(file);
+            file = INVALID_HANDLE_VALUE;
+        } else if (truncate) {
+            LARGE_INTEGER zero;
+            zero.QuadPart = 0;
+            if (!SetFilePointerEx(file, zero, NULL, FILE_BEGIN) || !SetEndOfFile(file)) {
+                win_error_errno(GetLastError());
+                CloseHandle(file);
+                file = INVALID_HANDLE_VALUE;
+            }
+        }
+    }
+
+    CloseHandle(parent);
+    return file;
+}
+
+static int win_fd_from_handle(HANDLE handle, int flags)
+{
+    int fd = _open_osfhandle((intptr_t)handle, flags);
+    if (fd < 0)
+        CloseHandle(handle);
+    return fd;
 }
 
 int vfs_open(const char *guest, VfsOpenMode mode)
 {
-    char host[700];
-    int flags;
+    HANDLE handle = INVALID_HANDLE_VALUE;
+    int flags = _O_BINARY;
+    ACCESS_MASK access = FILE_READ_DATA | FILE_READ_ATTRIBUTES;
+
     switch (mode) {
     case VFS_OPEN_READ:
-        if (!legacy_lookup(guest, host, sizeof host))
-            return -1;
-        flags = _O_RDONLY | _O_BINARY;
+        flags |= _O_RDONLY;
         break;
     case VFS_OPEN_UPDATE:
-        if (!legacy_write_path(guest, host, sizeof host))
-            return -1;
-        flags = _O_RDWR | _O_BINARY;
+        flags |= _O_RDWR;
+        access |= FILE_WRITE_DATA;
         break;
     case VFS_OPEN_WRITE:
-        if (!legacy_write_path(guest, host, sizeof host))
-            return -1;
-        flags = _O_RDWR | _O_CREAT | _O_TRUNC | _O_BINARY;
+        flags |= _O_RDWR;
+        access |= FILE_WRITE_DATA;
         break;
     case VFS_OPEN_NEW:
-        if (!legacy_write_path(guest, host, sizeof host))
-            return -1;
-        flags = _O_RDWR | _O_CREAT | _O_EXCL | _O_BINARY;
+        flags |= _O_RDWR;
+        access |= FILE_WRITE_DATA;
         break;
     default:
         errno = EINVAL;
         return -1;
     }
-    return _open(host, flags, _S_IREAD | _S_IWRITE);
+
+    if (mode == VFS_OPEN_READ) {
+        if (opt.user_dir) {
+            handle = win_open_user_object(guest, false, false, false,
+                                          access, false, false);
+            if (handle != INVALID_HANDLE_VALUE)
+                return win_fd_from_handle(handle, flags);
+            if (errno != ENOENT)
+                return -1;
+        }
+
+        char host[700];
+        int fd;
+        if (!vfs_lookup_game(guest, host, sizeof host))
+            return -1;
+        fd = _open(host, _O_RDONLY | _O_BINARY);
+        return fd;
+    }
+
+    if (!opt.user_dir) {
+        errno = EACCES;
+        return -1;
+    }
+    bool create_dirs = mode == VFS_OPEN_WRITE || mode == VFS_OPEN_NEW;
+    bool create_file = mode == VFS_OPEN_WRITE;
+    bool exclusive = mode == VFS_OPEN_NEW;
+    bool truncate = mode == VFS_OPEN_WRITE;
+    handle = win_open_user_object(guest, create_dirs, create_file, exclusive,
+                                  access, false, truncate);
+    return handle == INVALID_HANDLE_VALUE ? -1 : win_fd_from_handle(handle, flags);
+}
+
+static bool win_info_from_handle(HANDLE handle, DWORD volume, VfsInfo *info)
+{
+    BY_HANDLE_FILE_INFORMATION st;
+    if (!win_check_handle(handle, volume, -1, &st))
+        return false;
+
+    ULARGE_INTEGER size, ticks;
+    size.HighPart = st.nFileSizeHigh;
+    size.LowPart = st.nFileSizeLow;
+    ticks.HighPart = st.ftLastWriteTime.dwHighDateTime;
+    ticks.LowPart = st.ftLastWriteTime.dwLowDateTime;
+
+    const uint64_t epoch_delta = 116444736000000000ull;
+    info->is_dir = (st.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+    info->size = info->is_dir ? 0 : size.QuadPart;
+    info->mtime = ticks.QuadPart >= epoch_delta
+        ? (int64_t)((ticks.QuadPart - epoch_delta) / 10000000ull) : 0;
+    return true;
 }
 
 bool vfs_info(const char *guest, VfsInfo *info)
 {
+    if (opt.user_dir) {
+        DWORD volume = 0;
+        HANDLE handle = win_open_user_object(guest, false, false, false,
+                                              FILE_READ_ATTRIBUTES, true, false);
+        if (handle != INVALID_HANDLE_VALUE) {
+            /* The root's volume was checked during the relative open. */
+            BY_HANDLE_FILE_INFORMATION st;
+            bool ok = win_handle_info(handle, &st);
+            if (ok)
+                ok = win_info_from_handle(handle, st.dwVolumeSerialNumber, info);
+            CloseHandle(handle);
+            return ok;
+        }
+        if (errno != ENOENT)
+            return false;
+    }
+
     char host[700];
     struct stat st;
-    if (!legacy_lookup(guest, host, sizeof host) || stat(host, &st))
+    if (!vfs_lookup_game(guest, host, sizeof host) || stat(host, &st))
         return false;
     info->is_dir = S_ISDIR(st.st_mode);
     info->size = (uint64_t)st.st_size;
@@ -835,77 +1390,325 @@ bool vfs_info(const char *guest, VfsInfo *info)
 
 bool vfs_mkdir(const char *guest)
 {
-    char host[700];
-    return legacy_write_path(guest, host, sizeof host) &&
-           (!mkdir(host) || errno == EEXIST);
+    if (!opt.user_dir) {
+        errno = EACCES;
+        return false;
+    }
+
+    char leaf[600];
+    DWORD volume = 0;
+    HANDLE parent = win_open_user_parent(guest, true, leaf, sizeof leaf, &volume);
+    if (parent == INVALID_HANDLE_VALUE)
+        return false;
+    if (!leaf[0]) {
+        CloseHandle(parent);
+        errno = EEXIST;
+        return false;
+    }
+
+    WCHAR name[600];
+    if (!win_component_wide(leaf, name, sizeof name / sizeof *name)) {
+        CloseHandle(parent);
+        return false;
+    }
+
+    HANDLE directory = win_open_directory_component(parent, name, volume);
+    if (directory == INVALID_HANDLE_VALUE && errno == ENOENT) {
+        directory = win_create_directory_component(parent, name, volume);
+        if (directory == INVALID_HANDLE_VALUE && errno == EEXIST)
+            directory = win_open_directory_component(parent, name, volume);
+    }
+    bool ok = directory != INVALID_HANDLE_VALUE;
+    if (ok)
+        CloseHandle(directory);
+    CloseHandle(parent);
+    return ok;
+}
+
+static bool win_mark_delete(HANDLE handle)
+{
+    FILE_DISPOSITION_INFO disposition;
+    disposition.DeleteFile = TRUE;
+    if (!SetFileInformationByHandle(handle, FileDispositionInfo,
+                                    &disposition, sizeof disposition)) {
+        win_error_errno(GetLastError());
+        return false;
+    }
+    return true;
 }
 
 bool vfs_delete(const char *guest)
 {
-    char host[700];
-    return legacy_write_path(guest, host, sizeof host) && !remove(host);
+    if (!opt.user_dir) {
+        errno = EACCES;
+        return false;
+    }
+
+    char leaf[600];
+    DWORD volume = 0;
+    HANDLE parent = win_open_user_parent(guest, false, leaf, sizeof leaf, &volume);
+    if (parent == INVALID_HANDLE_VALUE)
+        return false;
+    if (!leaf[0]) {
+        CloseHandle(parent);
+        errno = EISDIR;
+        return false;
+    }
+
+    WCHAR name[600];
+    if (!win_component_wide(leaf, name, sizeof name / sizeof *name)) {
+        CloseHandle(parent);
+        return false;
+    }
+
+    HANDLE file = win_nt_create(
+        parent, name, DELETE | FILE_READ_ATTRIBUTES, FILE_OPEN,
+        FILE_OPEN_REPARSE_POINT, FILE_ATTRIBUTE_NORMAL,
+        FILE_SHARE_READ | FILE_SHARE_WRITE);
+    if (file == INVALID_HANDLE_VALUE) {
+        CloseHandle(parent);
+        return false;
+    }
+
+    bool ok = win_check_handle(file, volume, 0, NULL) && win_mark_delete(file);
+    CloseHandle(file);
+    CloseHandle(parent);
+    return ok;
+}
+
+static bool win_publish_copy_up(HANDLE temp, HANDLE parent, const WCHAR *leaf)
+{
+    size_t chars = wcslen(leaf);
+    if (chars > (MAXDWORD - offsetof(FILE_RENAME_INFO, FileName)) / sizeof(WCHAR)) {
+        errno = ENAMETOOLONG;
+        return false;
+    }
+    DWORD bytes = (DWORD)(offsetof(FILE_RENAME_INFO, FileName) + chars * sizeof(WCHAR));
+    FILE_RENAME_INFO *rename_info = calloc(1, bytes);
+    if (!rename_info) {
+        errno = ENOMEM;
+        return false;
+    }
+    rename_info->ReplaceIfExists = FALSE;
+    rename_info->RootDirectory = parent;
+    rename_info->FileNameLength = (DWORD)(chars * sizeof(WCHAR));
+    memcpy(rename_info->FileName, leaf, chars * sizeof(WCHAR));
+    bool ok = SetFileInformationByHandle(temp, FileRenameInfo, rename_info, bytes) != 0;
+    DWORD error = ok ? ERROR_SUCCESS : GetLastError();
+    free(rename_info);
+    if (!ok)
+        win_error_errno(error);
+    return ok;
 }
 
 bool vfs_copy_up(const char *guest)
 {
-    char host[700], src[700], temp[800];
-    if (!legacy_write_path(guest, host, sizeof host))
+    if (!opt.user_dir) {
+        errno = EACCES;
         return false;
-    struct stat st;
-    if (!stat(host, &st))
+    }
+
+    HANDLE existing = win_open_user_object(guest, false, false, false,
+                                           FILE_READ_ATTRIBUTES, false, false);
+    if (existing != INVALID_HANDLE_VALUE) {
+        CloseHandle(existing);
         return true;
+    }
     if (errno != ENOENT)
         return false;
-    if (!legacy_lookup(guest, src, sizeof src) || !strcmp(src, host))
-        return true;
-    FILE *in = fopen(src, "rb");
-    if (!in)
+
+    int source_fd = vfs_open(guest, VFS_OPEN_READ);
+    if (source_fd < 0)
+        return errno == ENOENT;
+
+    char leaf[600];
+    DWORD volume = 0;
+    HANDLE parent = win_open_user_parent(guest, true, leaf, sizeof leaf, &volume);
+    if (parent == INVALID_HANDLE_VALUE) {
+        _close(source_fd);
         return false;
-    FILE *out = NULL;
+    }
+
+    WCHAR leaf_wide[600];
+    if (!win_component_wide(leaf, leaf_wide, sizeof leaf_wide / sizeof *leaf_wide)) {
+        CloseHandle(parent);
+        _close(source_fd);
+        return false;
+    }
+
+    WCHAR temp_wide[800];
+    HANDLE temp = INVALID_HANDLE_VALUE;
     for (unsigned attempt = 0; attempt < 100; attempt++) {
-        int len = snprintf(temp, sizeof temp, "%s.copy-up.%lu.%u",
-                           host, (unsigned long)VFS_GETPID(), attempt);
-        if (len < 0 || (size_t)len >= sizeof temp) {
+        char temp_name[760];
+        int len = snprintf(temp_name, sizeof temp_name, "%s.copy-up.%lu.%u",
+                           leaf, (unsigned long)VFS_GETPID(), attempt);
+        if (len < 0 || (size_t)len >= sizeof temp_name) {
             errno = ENAMETOOLONG;
             break;
         }
-        out = fopen(temp, "wbx");
-        if (out || errno != EEXIST)
+        if (!win_component_wide(temp_name, temp_wide,
+                                sizeof temp_wide / sizeof *temp_wide))
+            break;
+        temp = win_nt_create(
+            parent, temp_wide, FILE_WRITE_DATA | FILE_READ_ATTRIBUTES,
+            FILE_CREATE, FILE_NON_DIRECTORY_FILE, FILE_ATTRIBUTE_NORMAL,
+            FILE_SHARE_READ | FILE_SHARE_WRITE);
+        if (temp != INVALID_HANDLE_VALUE || errno != EEXIST)
             break;
     }
-    if (!out) {
-        fclose(in);
+    if (temp == INVALID_HANDLE_VALUE) {
+        CloseHandle(parent);
+        _close(source_fd);
         return false;
     }
+
     bool ok = true;
     char buffer[65536];
     for (;;) {
-        size_t got = fread(buffer, 1, sizeof buffer, in);
-        if (got && fwrite(buffer, 1, got, out) != got) {
+        int got = _read(source_fd, buffer, sizeof buffer);
+        if (got < 0) {
             ok = false;
             break;
         }
-        if (ferror(in)) {
-            ok = false;
+        if (!got)
             break;
+
+        int written = 0;
+        while (written < got) {
+            DWORD amount = 0;
+            if (!WriteFile(temp, buffer + written, (DWORD)(got - written),
+                           &amount, NULL) || !amount) {
+                win_error_errno(GetLastError());
+                ok = false;
+                break;
+            }
+            written += (int)amount;
         }
-        if (feof(in))
+        if (!ok)
             break;
-        if (!got) {
-            ok = false;
-            break;
+    }
+    if (_close(source_fd))
+        ok = false;
+    if (ok && !FlushFileBuffers(temp)) {
+        win_error_errno(GetLastError());
+        ok = false;
+    }
+    if (ok)
+        ok = win_publish_copy_up(temp, parent, leaf_wide);
+
+    DWORD publish_error = errno;
+    if (!ok) {
+        win_mark_delete(temp);
+        /* A competing writer may have published a valid user override. */
+        if (publish_error == EEXIST) {
+            HANDLE raced = win_open_user_object(guest, false, false, false,
+                                                 FILE_READ_ATTRIBUTES, false, false);
+            if (raced != INVALID_HANDLE_VALUE) {
+                CloseHandle(raced);
+                ok = true;
+            }
         }
     }
-    if (fflush(out))
-        ok = false;
-    if (fclose(in))
-        ok = false;
-    if (fclose(out))
-        ok = false;
-    if (ok && rename(temp, host))
-        ok = false;
-    if (!ok)
-        remove(temp);
+    CloseHandle(temp);
+    CloseHandle(parent);
+    return ok;
+}
+
+static bool win_append_name(char ***names, size_t *count, const char *name)
+{
+    for (size_t i = 0; i < *count; i++)
+        if (!strcasecmp((*names)[i], name))
+            return true;
+
+    char **next = realloc(*names, (*count + 1) * sizeof **names);
+    if (!next)
+        return false;
+    *names = next;
+    (*names)[*count] = _strdup(name);
+    if (!(*names)[*count])
+        return false;
+    (*count)++;
+    return true;
+}
+
+static bool win_list_user_into(const char *guest_dir, const char *pattern,
+                               char ***names, size_t *count)
+{
+    DWORD volume = 0;
+    HANDLE directory = win_open_user_directory(guest_dir, &volume);
+    if (directory == INVALID_HANDLE_VALUE)
+        return false;
+
+    union {
+        ULONGLONG alignment;
+        BYTE bytes[64 * 1024];
+    } buffer;
+    FILE_INFO_BY_HANDLE_CLASS info_class = FileIdBothDirectoryRestartInfo;
+    bool ok = true;
+    for (;;) {
+        if (!GetFileInformationByHandleEx(directory, info_class,
+                                          buffer.bytes, sizeof buffer.bytes)) {
+            DWORD error = GetLastError();
+            if (error == ERROR_NO_MORE_FILES)
+                break;
+            win_error_errno(error);
+            ok = false;
+            break;
+        }
+        info_class = FileIdBothDirectoryInfo;
+
+        FILE_ID_BOTH_DIR_INFO *entry = (FILE_ID_BOTH_DIR_INFO *)buffer.bytes;
+        for (;;) {
+            if (!(entry->FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) &&
+                entry->FileNameLength &&
+                entry->FileNameLength % sizeof(WCHAR) == 0) {
+                size_t chars = entry->FileNameLength / sizeof(WCHAR);
+                if (chars < 600) {
+                    WCHAR name_wide[600];
+                    memcpy(name_wide, entry->FileName, entry->FileNameLength);
+                    name_wide[chars] = 0;
+                    if (wcscmp(name_wide, L".") && wcscmp(name_wide, L"..")) {
+                        int bytes = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS,
+                                                        name_wide, (int)chars,
+                                                        NULL, 0, NULL, NULL);
+                        if (bytes > 0) {
+                            char name[2400];
+                            if (bytes < (int)sizeof name &&
+                                WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS,
+                                                    name_wide, (int)chars,
+                                                    name, bytes, NULL, NULL) == bytes) {
+                                name[bytes] = 0;
+                                if (wild_match(pattern, name)) {
+                                    HANDLE child = win_nt_create(
+                                        directory, name_wide,
+                                        FILE_READ_ATTRIBUTES, FILE_OPEN,
+                                        FILE_OPEN_REPARSE_POINT,
+                                        FILE_ATTRIBUTE_NORMAL,
+                                        FILE_SHARE_READ | FILE_SHARE_WRITE);
+                                    if (child != INVALID_HANDLE_VALUE) {
+                                        BY_HANDLE_FILE_INFORMATION child_info;
+                                        if (win_check_handle(child, volume, -1, &child_info))
+                                            ok = win_append_name(names, count, name);
+                                        CloseHandle(child);
+                                    } else if (errno == ENOMEM) {
+                                        ok = false;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (!ok || !entry->NextEntryOffset)
+                break;
+            entry = (FILE_ID_BOTH_DIR_INFO *)((BYTE *)entry + entry->NextEntryOffset);
+        }
+        if (!ok)
+            break;
+    }
+
+    CloseHandle(directory);
     return ok;
 }
 
@@ -1009,8 +1812,8 @@ size_t vfs_find(const char *guest_pattern, char ***names, char *guest_dir,
 #ifndef _WIN32
     (void)list_user_into(dir, pattern, names, &count);
 #else
-    if (opt.user_dir && match_path(opt.user_dir, rel, host, sizeof host))
-        list_into(host, pattern, names, &count);
+    if (opt.user_dir)
+        (void)win_list_user_into(dir, pattern, names, &count);
 #endif
     if (match_path(opt.game_dir, rel, host, sizeof host))
         list_into(host, pattern, names, &count);
