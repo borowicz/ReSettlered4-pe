@@ -61,6 +61,8 @@ The immutable game directory can remain path-based only as a separate, explicit 
 
 The proposed Windows implementation replaces the _WIN32 path-based user-data operations with NtCreateFile opens relative to validated directory handles. It rejects reparse points, cross-volume descendants, non-regular file leaves and files with multiple hard links. Reads and metadata fall back to the immutable game layer only on a genuine ENOENT; a rejected reparse point does not trigger a fallback.
 
+Guest path strings use the runtime's emulated ANSI code page 1252, not UTF-8: the emulated GetACP returns 1252 and the current MultiByteToWideChar implementation maps each input byte directly to the same Unicode code point. The Windows VFS therefore converts guest path bytes one-to-one to UTF-16 and returns representable directory-entry names in the same byte encoding. The host-configured opt.user_dir path remains UTF-8 and is converted separately. Names containing Unicode characters outside the guest's one-byte path repertoire are omitted from user-layer enumeration rather than returned as invalid guest paths.
+
 A process-lifetime directory-handle cache retains the configured root and every opened descendant directory. Those handles are opened with FILE_SHARE_READ only, without FILE_SHARE_WRITE or FILE_SHARE_DELETE. This prevents another process from changing a cached directory into a reparse point or renaming it while the VFS continues to use its file descriptors. The cache is bounded at 1,024 directory handles; when full, new directory paths fail closed with EMFILE. Handles are released automatically by process termination. The test-only shutdown entry point is compiled only with S4R_VFS_TESTING.
 
 The Windows-only target make test-windows-vfs covers:
@@ -68,7 +70,7 @@ The Windows-only target make test-windows-vfs covers:
 - A file symbolic link and a directory symbolic link (explicitly reported as SKIP when Windows policy does not allow creating them).
 - NTFS junction traversal, which is mandatory and is not skipped.
 - Hard links to files outside the user-data root.
-- Normal nested writes, copy-up, delete and directory enumeration.
+- Normal nested writes, copy-up, delete and directory enumeration, including a non-ASCII code-page 1252 filename.
 - Attempts to set a junction on or rename a cached directory, followed by a successful move after the test cache is shut down.
 
 The Windows Actions job runs this target before its normal build. This branch has not been compiled or executed on Windows in the current authoring environment. PR #11 must remain unvalidated until Actions reports a passing Windows test and build result; static source review is not a substitute.
