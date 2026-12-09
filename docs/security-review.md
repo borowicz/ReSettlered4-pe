@@ -196,13 +196,17 @@ Regression cases cover binary copy, preservation of an existing override, missin
 ## Review checklist
 
 - [ ] Complete network-call inventory, including SDL and bundled compiler libraries.
-- [ ] Reproduce/test VFS symlink escape scenarios on macOS/Linux and reparse points on Windows.
-- [ ] Harden or replace JSON parser; add depth/size/Unicode/trailing-data tests.
-- [ ] Fuzz PE/Inno/LZMA parsing with sanitizers.
-- [ ] Harden VFS copy-up and add fault-injection tests.
-- [ ] Add signed update manifest and artifact verification.
+- [x] Add POSIX VFS symlink/hardlink regression cases and descriptor-relative confinement (PR #4).
+- [ ] Run POSIX VFS tests on Linux/macOS; implement and test Windows reparse-point/junction confinement.
+- [x] Harden JSON grammar, bounds and Unicode validation; add parser regression tests (PR #3).
+- [ ] Run parser tests with ASan/UBSan and fuzz PE/Inno/LZMA parsing with sanitizers.
+- [x] Add checked, temporary-file VFS copy-up and regression cases (PR #2).
+- [ ] Add deterministic disk-full, short-write and close-failure injection for copy-up.
+- [x] Compare downloaded update SHA-256 with GitHub release asset digest before install (PR #7).
+- [ ] Publish and verify an independently signed update manifest (Ed25519).
 - [ ] Add Developer ID signing, Hardened Runtime and notarization for macOS releases.
-- [ ] Pin Actions/tools, add SBOM and provenance attestation.
+- [x] Pin GitHub Actions, SDL and AppImageTool; restrict workflow token permissions (PR #6).
+- [ ] Lock Homebrew/MSYS2 inputs; add SBOM and provenance attestation.
 - [ ] Inspect release binaries and run dynamic tests on all supported platforms.
 
 ## Evidence and limits
