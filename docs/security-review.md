@@ -5,12 +5,12 @@
 - **F-01 (updater integrity):** SHA-256 verification against GitHub release asset metadata merged in PR #7; an independently signed manifest remains open.
 - **F-02 (Discord Rich Presence):** default OFF with explicit opt-in merged in PR #5.
 - **F-03 (macOS code signing):** Developer ID signing and notarization remain open.
-- **F-04 (VFS confinement):** POSIX user-data operations merged in PR #4; Windows handle-relative remediation design is recorded in PR #9, with implementation and Windows tests still open.
+- **F-04 (VFS confinement):** POSIX user-data operations merged in PR #4; macOS POSIX regression execution is proposed in Draft PR #14, while Windows handle-relative implementation and regression target are proposed in Draft PR #11. Neither platform CI result is available.
 - **F-05 (JSON parser):** bounded parsing and Unicode/grammar validation merged in PR #3; fuzzing remains recommended.
 - **F-06 (Inno Setup parser):** parser bounds hardening and an in-memory ASan/UBSan libFuzzer harness are proposed in PR #10; CI smoke execution and sustained fuzzing remain pending.
 - **F-07 (RecompLauncher filesystem operations):** path-based TOCTOU review and adversarial tests remain open.
 - **F-08 (CI supply chain):** Action pinning, token least privilege and build-tool hashes merged in PR #6; package-manager locking and provenance remain open.
-- **F-09 (VFS copy-up I/O):** checked temporary-file copy-up merged in PR #2.
+- **F-09 (VFS copy-up I/O):** checked temporary-file copy-up merged in PR #2 and deterministic fault injection added in PR #8; execution on macOS is proposed in Draft PR #14 and still pending.
 
 **Review date:** 2026-12-09  
 **Reviewed upstream revision:** `513ff52a20412465a9a4c9a75b1f14ae6e5d1855` (v1.0.3)  
