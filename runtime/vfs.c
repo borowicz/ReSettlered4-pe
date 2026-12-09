@@ -357,7 +357,10 @@ bool vfs_info(const char *guest, VfsInfo *info)
 {
     if (opt.user_dir) {
         char rel[600];
-        if (guest_rel(guest, rel, sizeof rel) && !rel[0]) {
+        if (!guest_rel(guest, rel, sizeof rel))
+            return false;
+
+        if (!rel[0]) {
             int root = open(opt.user_dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
             if (root >= 0) {
                 struct stat root_st;
@@ -373,42 +376,42 @@ bool vfs_info(const char *guest, VfsInfo *info)
             }
             if (errno != ENOENT)
                 return false;
-        }
-
-        char leaf[600];
-        int parent = open_user_parent(guest, false, leaf, sizeof leaf);
-        if (parent >= 0) {
-            struct stat st, parent_st;
-            int result = fstatat(parent, leaf, &st, AT_SYMLINK_NOFOLLOW);
-            int saved = errno;
-            if (!result && fstat(parent, &parent_st)) {
-                saved = errno;
+        } else {
+            char leaf[600];
+            int parent = open_user_parent(guest, false, leaf, sizeof leaf);
+            if (parent >= 0) {
+                struct stat st, parent_st;
+                int result = fstatat(parent, leaf, &st, AT_SYMLINK_NOFOLLOW);
+                int saved = errno;
+                if (!result && fstat(parent, &parent_st)) {
+                    saved = errno;
+                    close(parent);
+                    errno = saved;
+                    return false;
+                }
                 close(parent);
-                errno = saved;
+                if (!result) {
+                    if (S_ISLNK(st.st_mode)) {
+                        errno = ELOOP;
+                        return false;
+                    }
+                    if (st.st_dev != parent_st.st_dev) {
+                        errno = EXDEV;
+                        return false;
+                    }
+                    if (S_ISREG(st.st_mode) && st.st_nlink != 1) {
+                        errno = EMLINK;
+                        return false;
+                    }
+                    return info_from_stat(&st, info);
+                }
+                if (saved != ENOENT) {
+                    errno = saved;
+                    return false;
+                }
+            } else if (errno != ENOENT) {
                 return false;
             }
-            close(parent);
-            if (!result) {
-                if (S_ISLNK(st.st_mode)) {
-                    errno = ELOOP;
-                    return false;
-                }
-                if (st.st_dev != parent_st.st_dev) {
-                    errno = EXDEV;
-                    return false;
-                }
-                if (S_ISREG(st.st_mode) && st.st_nlink != 1) {
-                    errno = EMLINK;
-                    return false;
-                }
-                return info_from_stat(&st, info);
-            }
-            if (saved != ENOENT) {
-                errno = saved;
-                return false;
-            }
-        } else if (errno != ENOENT) {
-            return false;
         }
     }
 
