@@ -2,7 +2,7 @@
 
 ## Scope and current gap
 
-The POSIX user-data VFS resolves each path component relative to a pinned directory descriptor and rejects symlinks. The current _WIN32 implementation still constructs host path strings and uses CRT/path-based operations such as _open, stat, mkdir, remove, fopen and rename. A junction, symbolic link or other reparse point inside the writable user-data tree can redirect those operations outside the configured tree. A path check followed by another pathname operation would also leave a time-of-check/time-of-use race.
+The POSIX user-data VFS resolves each path component relative to a pinned directory descriptor and rejects symlinks. Before PR #11, the _WIN32 implementation constructed host path strings and used CRT/path-based operations such as _open, stat, mkdir, remove, fopen and rename. A junction, symbolic link or other reparse point inside the writable user-data tree could redirect those operations outside the configured tree. PR #11 replaces that user-data path with handle-relative traversal; Windows CI validation remains pending.
 
 This page documents the Windows implementation proposed in PR #11 and its acceptance criteria. The changes are not considered validated until the Windows-specific test target passes in GitHub Actions and the supported Windows build succeeds.
 
@@ -95,6 +95,7 @@ Where symbolic-link creation is unavailable due to runner policy, the test shoul
 - The _WIN32 VFS path no longer uses pathname-based operations for writable user data.
 - No security decision depends on GetFileAttributesW(path) followed by a second pathname operation.
 - Every successful child open is relative to an already validated directory handle.
-- Tests cover file symlinks, directory symlinks, junctions, hard links, root reparse points, copy-up failure cleanup and concurrent replacement.
+- Tests cover file symlinks, directory symlinks, junctions, hard links, root reparse points, normal writes, copy-up, delete and enumeration, plus attempts to turn a cached directory into a reparse point or rename it.
+- Copy-up failure injection and concurrent child-replacement stress remain open validation work.
 - The Windows test target and normal Windows build both pass in CI. Static review or compile-only evidence is not sufficient to mark F-04 remediated.
 - No production fallback to the legacy path implementation remains when a secure open fails.
