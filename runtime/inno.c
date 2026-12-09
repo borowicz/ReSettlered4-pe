@@ -256,6 +256,8 @@ static bool find_offsets(Setup *s, uint32_t *headers, uint32_t *data)
         (at >> 31))
         return fail(s, "the file is no Inno Setup installer: it has no offset table (resource 11111)");
 
+    if (at > resource_size || resource_size - at < sizeof e)
+        return fail(s, "the installer's resource data entry is out of bounds");
     uint64_t resource_data = (uint64_t)base + at;
     if (!read_at(s, resource_data, e, sizeof e) ||
         le32(e + 4) < sizeof t ||
