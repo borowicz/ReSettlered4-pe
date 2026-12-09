@@ -1,5 +1,11 @@
 # Security and privacy review
 
+## Remediation progress
+
+- **F-05 (JSON parser):** hardened parser and regression suite merged to `dev` in PR #3. CI execution was not confirmed at merge time.
+- **F-09 (VFS copy-up I/O):** checked temporary-file copy-up and regression suite merged to `dev` in PR #2. CI execution was not confirmed at merge time.
+- **F-04 (VFS confinement):** POSIX descriptor-relative implementation is under review in PR #4; Windows reparse-point handling remains open.
+
 **Review date:** 2026-12-09  
 **Reviewed revision:** `513ff52a20412465a9a4c9a75b1f14ae6e5d1855` (v1.0.3)  
 **Method:** static source and workflow review. No dynamic testing, fuzzing campaign or packaged-binary analysis has been performed.
@@ -85,7 +91,9 @@ The activity can contain the game mode, map filename and elapsed time. The appli
 ### F-04 — VFS path checks do not prevent symlink traversal in writable data
 
 **Severity:** High (filesystem boundary; requires reproduction)  
-**Status:** Risk visible in reviewed implementation
+**Status:** POSIX remediation proposed in PR #4; Windows reparse-point handling remains open.
+
+The POSIX VFS refactor uses directory descriptors, `openat`/`fstatat` with no-follow semantics, and descriptor-relative create/delete/copy-up operations. It also rejects hard-linked user files and cross-device subdirectories. Regression cases cover symlinked parents/leaves, hard links, normal nested writes, copy-up and directory enumeration. This is source-level coverage only until the PR's test workflow completes. The Windows path-based fallback remains a separate remediation stage; this PR does not claim Windows reparse-point or junction confinement.
 
 `runtime/vfs.c` lexically normalizes guest paths and constrains them to `GUEST_ROOT`. Writes are redirected to `opt.user_dir`, while the installed game directory is read-only. However, host path resolution uses `stat`, `opendir`, `fopen`, `mkdir` and path-based operations. These normally follow symlinks in existing path components.
 
