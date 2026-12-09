@@ -160,6 +160,7 @@ typedef struct {
     int64_t mtime;
 } VfsInfo;
 const char *vfs_cwd(void);
+bool vfs_absolute(const char *guest, char *absolute, size_t n);
 /* Returns an owned host fd, or -1. User-layer paths are resolved without following links. */
 int vfs_open(const char *guest, VfsOpenMode mode);
 bool vfs_info(const char *guest, VfsInfo *info);
