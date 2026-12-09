@@ -83,6 +83,7 @@ typedef struct Json {
     size_t n;
 } Json;
 Json *json_parse(const char *text, char *err, size_t errsz);
+Json *json_parse_n(const char *text, size_t len, char *err, size_t errsz);
 const Json *json_get(const Json *obj, const char *key);
 void json_free(Json *j);
 int64_t json_int(const Json *j);
