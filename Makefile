@@ -121,7 +121,7 @@ REV := $(if $(REV),$(REV)$(if $(shell git status --porcelain --untracked-files=n
 REV_TIME := $(or $(shell git log -1 --format=%ct 2>/dev/null),0)
 VERSION_H := $(BUILD)/version.h
 
-.PHONY: all recomp run clean clean-gen tcc shaders dist test-vfs FORCE
+.PHONY: all recomp run clean clean-gen tcc shaders dist test test-vfs test-json FORCE
 all: $(RECOMP)
 	@$(MAKE) --no-print-directory $(GEN_STAMP)
 	@$(MAKE) --no-print-directory $(BIN) $(SDL_DLL)
@@ -263,6 +263,16 @@ test-vfs: $(TEST_VFS)
 	$(TEST_VFS)
 
 $(TEST_VFS): tests/vfs_copy_up.c runtime/vfs.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(WARN) -o $@ $<
+
+# Strict JSON parser regression tests; independent of the runtime and SDL.
+TEST_JSON := $(BUILD)/tests/json_parser
+test: test-vfs test-json
+test-json: $(TEST_JSON)
+	$(TEST_JSON)
+
+$(TEST_JSON): tests/json_parser.c recomp/json.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $(WARN) -o $@ $<
 

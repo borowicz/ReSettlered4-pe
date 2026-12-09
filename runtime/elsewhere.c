@@ -52,7 +52,7 @@ static bool from_heroic(const char *installed, char *out, size_t n)
     if (!read_file(installed, &text, &size))
         return false;
     char err[200];
-    Json *j = json_parse((const char *)text, err, sizeof err);
+    Json *j = json_parse_n((const char *)text, size, err, sizeof err);
     free(text);
     const Json *list = j ? json_get(j, "installed") : NULL;
     bool found = false;

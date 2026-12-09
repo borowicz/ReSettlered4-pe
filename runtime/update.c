@@ -269,10 +269,11 @@ static int SDLCALL check_thread(void *data)
     snprintf(out, sizeof out, "%srelease.json", dir);
     if (!fetch(url, out, true))
         return 0;
-    char *text = SDL_LoadFile(out, NULL);
+    size_t text_size = 0;
+    char *text = SDL_LoadFile(out, &text_size);
     char perr[200];
     snprintf(perr, sizeof perr, "%s", SDL_GetError());
-    Json *j = text ? json_parse(text, perr, sizeof perr) : NULL;
+    Json *j = text ? json_parse_n(text, text_size, perr, sizeof perr) : NULL;
     SDL_free(text);
     if (!j) {
         fail("GitHub's answer: %s", perr);
