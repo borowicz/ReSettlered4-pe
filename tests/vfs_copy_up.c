@@ -138,6 +138,22 @@ int main(void)
           "exclusive create does not overwrite an existing file");
     expect_bytes(exclusive_path, exclusive_bytes, sizeof exclusive_bytes - 1);
 
+    /* A headless invocation may omit --user-dir; immutable game data stays readable. */
+    opt.user_dir = NULL;
+    int game_fd = vfs_open("C:\\Settlers4\\legacy.dat", VFS_OPEN_READ);
+    check(game_fd >= 0, "read-only game data remains available without a user directory");
+    unsigned char game_bytes[sizeof original];
+    check(read(game_fd, game_bytes, sizeof game_bytes) == (ssize_t)sizeof game_bytes,
+          "read the complete game-layer fixture without a user directory");
+    check(close(game_fd) == 0, "close game-layer descriptor");
+    check(memcmp(game_bytes, original, sizeof original) == 0,
+          "without a user directory, reads fall back to the game layer");
+    VfsInfo game_info;
+    check(vfs_info("C:\\Settlers4\\legacy.dat", &game_info) &&
+          !game_info.is_dir && game_info.size == sizeof original,
+          "metadata also falls back to the game layer without a user directory");
+    opt.user_dir = user;
+
     check(unlink(source) == 0, "remove game fixture");
     check(unlink(destination) == 0, "remove user fixture");
     check(unlink(exclusive_path) == 0, "remove exclusive-create fixture");
