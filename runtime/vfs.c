@@ -1003,7 +1003,7 @@ static bool win_check_handle(HANDLE handle, DWORD volume, int directory_mode,
         errno = ELOOP;
         return false;
     }
-    if (info->dwVolumeSerialNumber != volume) {
+    if (volume && info->dwVolumeSerialNumber != volume) {
         errno = EXDEV;
         return false;
     }
@@ -1122,23 +1122,47 @@ static HANDLE win_create_directory_component(HANDLE parent, const WCHAR *name,
     return child;
 }
 
-/* Returns an open handle to the parent directory and a UTF-8 final component.
- * Directory handles omit FILE_SHARE_DELETE so the opened chain cannot be
- * renamed or replaced while an operation is using it. */
-static HANDLE win_open_user_parent(const char *guest, bool create_dirs,
-                                   char *leaf, size_t leaf_size, DWORD *volume)
+/* Keep every directory handle in the chain open until the operation ends.
+ * Omitting FILE_SHARE_DELETE on these handles prevents ancestors from being
+ * renamed or replaced while a descendant handle is in use. */
+typedef struct {
+    HANDLE handles[66];
+    size_t count;
+    DWORD volume;
+    char leaf[600];
+} WinUserParent;
+
+static HANDLE win_parent_current(const WinUserParent *parent)
 {
+    return parent->count ? parent->handles[parent->count - 1] : INVALID_HANDLE_VALUE;
+}
+
+static void win_parent_close(WinUserParent *parent)
+{
+    while (parent->count) {
+        HANDLE handle = parent->handles[--parent->count];
+        if (handle != INVALID_HANDLE_VALUE)
+            CloseHandle(handle);
+    }
+}
+
+static bool win_open_user_parent(const char *guest, bool create_dirs,
+                                 WinUserParent *parent)
+{
+    memset(parent, 0, sizeof *parent);
     char rel[600];
     if (!opt.user_dir || !guest_rel(guest, rel, sizeof rel)) {
         errno = EINVAL;
-        return INVALID_HANDLE_VALUE;
+        return false;
     }
 
-    if (!rel[0]) {
-        if (leaf_size)
-            leaf[0] = 0;
-        return win_open_user_root(volume);
-    }
+    HANDLE root = win_open_user_root(&parent->volume);
+    if (root == INVALID_HANDLE_VALUE)
+        return false;
+    parent->handles[parent->count++] = root;
+
+    if (!rel[0])
+        return true;
 
     char *last = strrchr(rel, '/');
     char *leaf_name = rel;
@@ -1146,71 +1170,75 @@ static HANDLE win_open_user_parent(const char *guest, bool create_dirs,
         *last = 0;
         leaf_name = last + 1;
     }
-    if (!leaf_name[0] || strlen(leaf_name) >= leaf_size) {
+    if (!leaf_name[0] || strlen(leaf_name) >= sizeof parent->leaf) {
+        win_parent_close(parent);
         errno = ENAMETOOLONG;
-        return INVALID_HANDLE_VALUE;
+        return false;
     }
-    snprintf(leaf, leaf_size, "%s", leaf_name);
-
-    DWORD root_volume = 0;
-    HANDLE directory = win_open_user_root(&root_volume);
-    if (directory == INVALID_HANDLE_VALUE)
-        return directory;
+    snprintf(parent->leaf, sizeof parent->leaf, "%s", leaf_name);
 
     if (last) {
         char *save = NULL;
         for (char *part = strtok_r(rel, "/", &save); part;
              part = strtok_r(NULL, "/", &save)) {
+            if (parent->count >= sizeof parent->handles / sizeof *parent->handles) {
+                win_parent_close(parent);
+                errno = ENAMETOOLONG;
+                return false;
+            }
+
             WCHAR name[600];
             if (!win_component_wide(part, name, sizeof name / sizeof *name)) {
-                CloseHandle(directory);
-                return INVALID_HANDLE_VALUE;
+                win_parent_close(parent);
+                return false;
             }
 
-            HANDLE next = win_open_directory_component(directory, name, root_volume);
+            HANDLE next = win_open_directory_component(win_parent_current(parent),
+                                                       name, parent->volume);
             if (next == INVALID_HANDLE_VALUE && create_dirs && errno == ENOENT) {
-                next = win_create_directory_component(directory, name, root_volume);
+                next = win_create_directory_component(win_parent_current(parent),
+                                                      name, parent->volume);
                 if (next == INVALID_HANDLE_VALUE && errno == EEXIST)
-                    next = win_open_directory_component(directory, name, root_volume);
+                    next = win_open_directory_component(win_parent_current(parent),
+                                                        name, parent->volume);
             }
             if (next == INVALID_HANDLE_VALUE) {
-                CloseHandle(directory);
-                return INVALID_HANDLE_VALUE;
+                win_parent_close(parent);
+                return false;
             }
-            CloseHandle(directory);
-            directory = next;
+            parent->handles[parent->count++] = next;
         }
     }
-
-    if (volume)
-        *volume = root_volume;
-    return directory;
+    return true;
 }
 
-static HANDLE win_open_user_directory(const char *guest, DWORD *volume)
+static bool win_open_user_directory(const char *guest, WinUserParent *directory)
 {
-    char leaf[600];
-    DWORD root_volume = 0;
-    HANDLE parent = win_open_user_parent(guest, false, leaf, sizeof leaf, &root_volume);
-    if (parent == INVALID_HANDLE_VALUE)
-        return parent;
+    if (!win_open_user_parent(guest, false, directory))
+        return false;
+    if (!directory->leaf[0])
+        return true;
 
-    if (!leaf[0]) {
-        if (volume)
-            *volume = root_volume;
-        return parent;
+    if (directory->count >= sizeof directory->handles / sizeof *directory->handles) {
+        win_parent_close(directory);
+        errno = ENAMETOOLONG;
+        return false;
     }
 
     WCHAR name[600];
-    if (!win_component_wide(leaf, name, sizeof name / sizeof *name)) {
-        CloseHandle(parent);
-        return INVALID_HANDLE_VALUE;
+    if (!win_component_wide(directory->leaf, name, sizeof name / sizeof *name)) {
+        win_parent_close(directory);
+        return false;
     }
-    HANDLE directory = win_open_directory_component(parent, name, root_volume);
-    CloseHandle(parent);
-    if (directory != INVALID_HANDLE_VALUE && volume)
-        *volume = root_volume;
-    return directory;
+    HANDLE child = win_open_directory_component(win_parent_current(directory),
+                                                name, directory->volume);
+    if (child == INVALID_HANDLE_VALUE) {
+        win_parent_close(directory);
+        return false;
+    }
+    directory->handles[directory->count++] = child;
+    directory->leaf[0] = 0;
+    return true;
 }
 
 static HANDLE win_open_user_object(const char *guest, bool create_dirs,
@@ -1218,20 +1246,25 @@ static HANDLE win_open_user_object(const char *guest, bool create_dirs,
                                    ACCESS_MASK access, bool allow_directory,
                                    bool truncate)
 {
-    char leaf[600];
-    DWORD volume = 0;
-    HANDLE parent = win_open_user_parent(guest, create_dirs, leaf, sizeof leaf, &volume);
-    if (parent == INVALID_HANDLE_VALUE)
-        return parent;
-    if (!leaf[0]) {
-        CloseHandle(parent);
+    WinUserParent parent;
+    if (!win_open_user_parent(guest, create_dirs, &parent))
+        return INVALID_HANDLE_VALUE;
+
+    HANDLE directory = win_parent_current(&parent);
+    if (!parent.leaf[0]) {
+        HANDLE duplicate = INVALID_HANDLE_VALUE;
+        if (allow_directory &&
+            DuplicateHandle(GetCurrentProcess(), directory, GetCurrentProcess(),
+                            &duplicate, 0, FALSE, DUPLICATE_SAME_ACCESS))
+            return (win_parent_close(&parent), duplicate);
+        win_parent_close(&parent);
         errno = EISDIR;
         return INVALID_HANDLE_VALUE;
     }
 
     WCHAR name[600];
-    if (!win_component_wide(leaf, name, sizeof name / sizeof *name)) {
-        CloseHandle(parent);
+    if (!win_component_wide(parent.leaf, name, sizeof name / sizeof *name)) {
+        win_parent_close(&parent);
         return INVALID_HANDLE_VALUE;
     }
 
@@ -1240,22 +1273,22 @@ static HANDLE win_open_user_object(const char *guest, bool create_dirs,
     const ULONG share = FILE_SHARE_READ | FILE_SHARE_WRITE;
     HANDLE file;
     if (exclusive) {
-        file = win_nt_create(parent, name, access, FILE_CREATE, create_options,
+        file = win_nt_create(directory, name, access, FILE_CREATE, create_options,
                              FILE_ATTRIBUTE_NORMAL, share);
     } else {
-        file = win_nt_create(parent, name, access, FILE_OPEN, open_options,
+        file = win_nt_create(directory, name, access, FILE_OPEN, open_options,
                              FILE_ATTRIBUTE_NORMAL, share);
         if (file == INVALID_HANDLE_VALUE && create_file && errno == ENOENT) {
-            file = win_nt_create(parent, name, access, FILE_CREATE, create_options,
+            file = win_nt_create(directory, name, access, FILE_CREATE, create_options,
                                  FILE_ATTRIBUTE_NORMAL, share);
             if (file == INVALID_HANDLE_VALUE && errno == EEXIST)
-                file = win_nt_create(parent, name, access, FILE_OPEN, open_options,
+                file = win_nt_create(directory, name, access, FILE_OPEN, open_options,
                                      FILE_ATTRIBUTE_NORMAL, share);
         }
     }
 
     if (file != INVALID_HANDLE_VALUE) {
-        if (!win_check_handle(file, volume, allow_directory ? -1 : 0, NULL)) {
+        if (!win_check_handle(file, parent.volume, allow_directory ? -1 : 0, NULL)) {
             CloseHandle(file);
             file = INVALID_HANDLE_VALUE;
         } else if (truncate) {
@@ -1269,7 +1302,7 @@ static HANDLE win_open_user_object(const char *guest, bool create_dirs,
         }
     }
 
-    CloseHandle(parent);
+    win_parent_close(&parent);
     return file;
 }
 
@@ -1368,9 +1401,7 @@ bool vfs_info(const char *guest, VfsInfo *info)
         if (handle != INVALID_HANDLE_VALUE) {
             /* The root's volume was checked during the relative open. */
             BY_HANDLE_FILE_INFORMATION st;
-            bool ok = win_handle_info(handle, &st);
-            if (ok)
-                ok = win_info_from_handle(handle, st.dwVolumeSerialNumber, info);
+            bool ok = win_info_from_handle(handle, 0, info);
             CloseHandle(handle);
             return ok;
         }
