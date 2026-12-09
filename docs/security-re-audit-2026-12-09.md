@@ -79,7 +79,7 @@ This requires the project's Apple Developer signing identity and notarization cr
 
 PR #4 moves POSIX user-data operations to descriptor-relative traversal with no-follow semantics. PR #8 adds deterministic copy-up fault-injection cases.
 
-Draft PR #11 replaces the Windows writable user-data pathname flow with component-by-component NtCreateFile opens relative to validated directory handles. It rejects reparse points, cross-volume descendants and regular files with multiple hard links; it adds a mandatory NTFS junction fixture and optional symlink fixtures. The branch also changes first-use NtCreateFile lookup to INIT_ONCE and adds a concurrent initialization test.
+Draft PR #11 replaces the Windows writable user-data pathname flow with component-by-component NtCreateFile opens relative to validated directory handles. It rejects reparse points, cross-volume descendants and regular files with multiple hard links; it adds a mandatory NTFS junction fixture and optional symlink fixtures. The branch also changes first-use NtCreateFile lookup to INIT_ONCE and adds a concurrent initialization test. It also makes directory enumeration fall back to the game layer only on a genuine ENOENT, with regression cases proving that a rejected symlink/junction directory does not expose a same-path game listing.
 
 Important boundaries:
 - The configured Windows user-data root's parent path remains a trusted host-configuration boundary; the final configured root component is checked for reparse status.
