@@ -80,7 +80,7 @@ typedef struct Json {
     char *str;
     struct Json **items;
     char **keys;
-    size_t n;
+    size_t n, cap;
 } Json;
 Json *json_parse(const char *text, char *err, size_t errsz);
 Json *json_parse_n(const char *text, size_t len, char *err, size_t errsz);
