@@ -461,8 +461,9 @@ static int open_user_file(const char *guest, int flags, mode_t mode,
 int vfs_open(const char *guest, VfsOpenMode mode)
 {
     if (mode == VFS_OPEN_READ) {
+        int fd;
         if (opt.user_dir) {
-            int fd = open_user_file(guest, O_RDONLY, 0, false);
+            fd = open_user_file(guest, O_RDONLY, 0, false);
             if (fd >= 0)
                 return fd;
             if (errno != ENOENT)
