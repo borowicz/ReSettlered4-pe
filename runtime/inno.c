@@ -281,7 +281,12 @@ static uint8_t *read_block(Setup *s, uint64_t *off, size_t *size)
     }
     CLzmaDec dec;
     LzmaDec_Construct(&dec);
-    if (n < LZMA_PROPS_SIZE || LzmaDec_Allocate(&dec, raw, LZMA_PROPS_SIZE, &lzma_allocator) != SZ_OK) {
+    if (n < LZMA_PROPS_SIZE) {
+        fail(s, "a header block of the installer has no valid LZMA properties");
+        goto bad;
+    }
+    if (LzmaDec_Allocate(&dec, raw, LZMA_PROPS_SIZE, &lzma_allocator) != SZ_OK) {
+        LzmaDec_Free(&dec, &lzma_allocator);
         fail(s, "a header block of the installer has no valid LZMA properties");
         goto bad;
     }
@@ -637,7 +642,7 @@ static bool parse_decimal(const char *text, uint64_t max, uint64_t *value)
         if (*p < '0' || *p > '9')
             return false;
         uint64_t digit = (uint64_t)(*p - '0');
-        if (result > (max - digit) / 10u)
+        if (digit > max || result > (max - digit) / 10u)
             return false;
         result = result * 10u + digit;
     }
@@ -772,9 +777,16 @@ static bool write_file(Setup *s, Unpack *u, const GameFile *g, const char *dest,
                        InnoProgress progress)
 {
     char out[3072], dir[3072];
-    snprintf(out, sizeof out, "%s/%s", dest, g->path);
-    snprintf(dir, sizeof dir, "%s", out);
-    *strrchr(dir, '/') = 0;
+    int out_len = snprintf(out, sizeof out, "%s/%s", dest, g->path);
+    if (out_len < 0 || (size_t)out_len >= sizeof out)
+        return fail(s, "the output path for %s is too long", g->path);
+    int dir_len = snprintf(dir, sizeof dir, "%s", out);
+    if (dir_len < 0 || (size_t)dir_len >= sizeof dir)
+        return fail(s, "the output directory for %s is too long", g->path);
+    char *last_separator = strrchr(dir, '/');
+    if (!last_separator)
+        return fail(s, "the output path for %s is invalid", g->path);
+    *last_separator = 0;
     if (!SDL_CreateDirectory(dir))
         return fail(s, "cannot create %s: %s", dir, SDL_GetError());
     SDL_IOStream *o = SDL_IOFromFile(out, "wb");
