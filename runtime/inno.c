@@ -30,6 +30,9 @@
 #ifndef INNO_MAX_ENTRIES
 #define INNO_MAX_ENTRIES 100000u
 #endif
+#ifndef INNO_MAX_GAME_FILES
+#define INNO_MAX_GAME_FILES 32768u
+#endif
 #ifndef INNO_MAX_FUZZ_INPUT
 #define INNO_MAX_FUZZ_INPUT (4u << 20)
 #endif
@@ -262,7 +265,8 @@ static uint8_t *read_block(Setup *s, uint64_t *off, size_t *size)
     if (!read_at(s, *off, h, sizeof h))
         return NULL;
     uint32_t stored = le32(h + 4);
-    if (tinf_crc32(h + 4, 5) != le32(h) || stored > INNO_MAX_HEADER_STORED) {
+    if (h[8] > 1 || tinf_crc32(h + 4, 5) != le32(h) ||
+        stored > INNO_MAX_HEADER_STORED) {
         fail(s, "a header block of the installer is damaged");
         return NULL;
     }
@@ -325,8 +329,14 @@ static uint8_t *read_block(Setup *s, uint64_t *off, size_t *size)
         len += dl;
         in += sl;
         if (st == LZMA_STATUS_FINISHED_WITH_MARK ||
-            (!full && st == LZMA_STATUS_MAYBE_FINISHED_WITHOUT_MARK))
+            (!full && st == LZMA_STATUS_MAYBE_FINISHED_WITH_MARK)) {
+            if (in != n) {
+                LzmaDec_Free(&dec, &lzma_allocator);
+                fail(s, "a header block of the installer has trailing data after LZMA");
+                goto bad;
+            }
             break;
+        }
         if (!full || !progressed) {
             LzmaDec_Free(&dec, &lzma_allocator);
             fail(s, "a header block of the installer has a truncated or stalled LZMA stream");
@@ -594,6 +604,8 @@ static bool read_headers(Setup *s, Unpack *u)
     for (size_t i = 0; i < SDL_arraysize(count); i++)
         if (count[i] > INNO_MAX_ENTRIES)
             return fail(s, "the installer's setup header declares too many entries");
+    if (count[7] > INNO_MAX_GAME_FILES)
+        return fail(s, "the installer's file list is too large");
     if (flags[4] & 0x10)
         return fail(s, "the installer is encrypted");
     for (uint32_t i = 0; i < count[0] && !r.bad; i++)
