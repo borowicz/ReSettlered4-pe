@@ -61,7 +61,7 @@ The immutable game directory can remain path-based only as a separate, explicit 
 
 The proposed Windows implementation replaces the _WIN32 path-based user-data operations with NtCreateFile opens relative to validated directory handles. It rejects reparse points, cross-volume descendants, non-regular file leaves and files with multiple hard links. Reads and metadata fall back to the immutable game layer only on a genuine ENOENT; a rejected reparse point does not trigger a fallback.
 
-A process-lifetime directory-handle cache retains the configured root and every opened descendant directory. Those handles are opened without FILE_SHARE_DELETE, so an ancestor cannot be renamed while the VFS continues to use its file descriptors. The cache is bounded at 1,024 directory handles; when full, new directory paths fail closed with EMFILE. Handles are released automatically by process termination. The test-only shutdown entry point is compiled only with S4R_VFS_TESTING.
+A process-lifetime directory-handle cache retains the configured root and every opened descendant directory. Those handles are opened with FILE_SHARE_READ only, without FILE_SHARE_WRITE or FILE_SHARE_DELETE. This prevents another process from changing a cached directory into a reparse point or renaming it while the VFS continues to use its file descriptors. The cache is bounded at 1,024 directory handles; when full, new directory paths fail closed with EMFILE. Handles are released automatically by process termination. The test-only shutdown entry point is compiled only with S4R_VFS_TESTING.
 
 The Windows-only target make test-windows-vfs covers:
 - A reparse point at the configured root.
@@ -69,7 +69,7 @@ The Windows-only target make test-windows-vfs covers:
 - NTFS junction traversal, which is mandatory and is not skipped.
 - Hard links to files outside the user-data root.
 - Normal nested writes, copy-up, delete and directory enumeration.
-- A rename attempt against a cached directory, followed by a successful move after the test cache is shut down.
+- Attempts to set a junction on or rename a cached directory, followed by a successful move after the test cache is shut down.
 
 The Windows Actions job runs this target before its normal build. This branch has not been compiled or executed on Windows in the current authoring environment. PR #10 must remain unvalidated until Actions reports a passing Windows test and build result; static source review is not a substitute.
 
