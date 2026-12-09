@@ -120,7 +120,7 @@ The `_WIN32` writable user-data path now uses handle-relative traversal (PR #11)
 Regression tests cover valid values, malformed escapes and numbers, invalid UTF-8, trailing data and resource limits. The tests are present in `make test`, but no CI run or full project build has been verified. U+0000 is rejected because the existing public `Json` string representation is NUL-terminated.
 
 **Remaining remediation**
-- Obtain a passing Linux CI run for the PR #12 ASan/UBSan fuzz smoke.
+- Run `make json-fuzz-smoke` locally with Clang + ASan/UBSan and review its output.
 - Run a sustained fuzzing campaign and retain minimized regressions in a checked-in corpus.
 - Revisit embedded U+0000 support only if the `Json` string representation gains explicit lengths.
 
@@ -139,10 +139,10 @@ Regression tests cover valid values, malformed escapes and numbers, invalid UTF-
 
 The new `make inno-fuzz-smoke` target builds with Clang libFuzzer, AddressSanitizer and UndefinedBehaviorSanitizer. It uses lower per-input allocation limits and a checked-in dictionary. The generated corpus contains malformed PE seeds, an empty Inno structure, and synthetic single-file GOG installers with both plain and LZMA-compressed setup headers, a valid zlib data part and matching part/file MD5. The Linux x86_64 workflow is configured to run a 20-second smoke session after SDL setup.
 
-**Validation boundary:** the harness, dictionary and corpus are merged in PR #10, but no successful CI fuzz run or sustained campaign is verified. Draft PR #15's path tests cover lexical path validation only. The actual extraction path still uses SDL_CreateDirectory and SDL_IOFromFile by pathname; a concurrent replacement of the staging root or child directory can race between validation and write. The no-write fuzzer does not exercise extraction output. The synthetic positive seed is not a substitute for testing a real supported GOG installer.
+**Validation boundary:** the harness, dictionary and corpus are merged in PR #10, but no successful CI fuzz run or sustained campaign is verified. PR #15's path tests cover lexical path validation only and have not yet been executed. The actual extraction path still uses SDL_CreateDirectory and SDL_IOFromFile by pathname; a concurrent replacement of the staging root or child directory can race between validation and write. The no-write fuzzer does not exercise extraction output. The synthetic positive seed is not a substitute for testing a real supported GOG installer.
 
 **Remaining remediation**
-- Obtain a successful Linux CI smoke run and inspect ASan/UBSan output.
+- Run `make inno-fuzz-smoke` locally with Clang + ASan/UBSan and inspect its output.
 - Run a longer fuzz campaign against a locally supplied, known-good GOG installer corpus without committing proprietary installer binaries.
 - Add every discovered crash or hang as a minimized regression seed.
 - Exercise extraction output separately with an isolated staging directory and adversarial filesystem fixtures.
@@ -167,7 +167,7 @@ The link check and later filesystem operation are separate path-based operations
 ### F-08 — Build and release supply chain is not fully pinned or attested
 
 **Severity:** Medium  
-**Status:** Action pinning, least-privilege token permissions and selected download hashes merged in PR #6. Draft PR #13 adds SPDX SBOM, SHA256SUMS and GitHub/Sigstore attestations; its non-publishing workflow_dispatch validation path and tag-based publication path have not run. Homebrew/MSYS2/apt inputs remain rolling.
+**Status:** Action pinning, least-privilege token permissions and selected download hashes merged in PR #6. PR #13 adds SPDX SBOM, SHA256SUMS and GitHub/Sigstore attestations; no SBOM or attestation has been generated or verified because this fork's workflow has no event triggers. Homebrew/MSYS2/apt inputs remain rolling.
 
 `.github/workflows/build.yml` now pins all referenced GitHub Actions to full commit SHAs, disables persisted checkout credentials in jobs that do not push, and sets the default workflow token permission to `contents: read`. Release and nightly jobs retain the explicit `contents: write` override needed to publish releases. The SDL 3.4.22 source archive and AppImageTool 1.9.1 binaries are pinned by SHA-256 and verified before use. PR #13 adds release-time SPDX SBOM, SHA256SUMS and GitHub/Sigstore attestations. No workflow event triggers are configured in this fork, so neither generation nor verification has run. Homebrew/MSYS2/apt package inputs remain rolling dependencies.
 
