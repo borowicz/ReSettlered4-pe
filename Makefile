@@ -121,7 +121,7 @@ REV := $(if $(REV),$(REV)$(if $(shell git status --porcelain --untracked-files=n
 REV_TIME := $(or $(shell git log -1 --format=%ct 2>/dev/null),0)
 VERSION_H := $(BUILD)/version.h
 
-.PHONY: all recomp run clean clean-gen tcc shaders dist test test-vfs test-json test-sha256 FORCE
+.PHONY: all recomp run clean clean-gen tcc shaders dist test test-vfs test-windows-vfs test-json test-sha256 FORCE
 all: $(RECOMP)
 	@$(MAKE) --no-print-directory $(GEN_STAMP)
 	@$(MAKE) --no-print-directory $(BIN) $(SDL_DLL)
@@ -277,6 +277,21 @@ $(TEST_VFS_SYMLINK): tests/vfs_symlink.c runtime/vfs.c
 $(TEST_VFS_COPY_UP_FAULTS): tests/vfs_copy_up_faults.c runtime/vfs.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $(WARN) -o $@ $<
+
+# Windows-only handle-relative VFS tests: no game or SDL dependency.
+ifeq ($(WINDOWS),1)
+TEST_VFS_WINDOWS := $(BUILD)/tests/vfs_windows_reparse$(EXE)
+test-windows-vfs: $(TEST_VFS_WINDOWS)
+	$(TEST_VFS_WINDOWS)
+
+$(TEST_VFS_WINDOWS): tests/vfs_windows_reparse.c runtime/vfs.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(WARN) -o $@ $<
+else
+test-windows-vfs:
+	@echo "test-windows-vfs requires a MinGW-w64 compiler" >&2
+	@exit 1
+endif
 
 # Strict JSON parser regression tests; independent of the runtime and SDL.
 TEST_JSON := $(BUILD)/tests/json_parser
