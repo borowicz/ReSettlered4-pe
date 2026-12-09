@@ -192,12 +192,11 @@ jobs:
             mingw-w64-ucrt-x86_64-gcc
             mingw-w64-ucrt-x86_64-pkgconf
             mingw-w64-ucrt-x86_64-sdl3
-      - name: Inno archive path validation
-        run: |
-          git config --global --add safe.directory "$(pwd)"
-          make test-inno-paths
       - name: Build
-        run: make -j"$(nproc)" tcc
+        run: |
+          # the checkout belongs to another user than MSYS2's git expects
+          git config --global --add safe.directory "$(pwd)"
+          make -j"$(nproc)" tcc
       - name: Package
         run: tools/package.sh "${{ needs.version.outputs.version }}" dist
       - name: Installer
@@ -210,6 +209,8 @@ jobs:
           & $iscc "/DVersion=${{ needs.version.outputs.version }}" "/DSource=$pwd\dist\ReSettlered4" `
             "/DOutput=$pwd\dist" packaging\windows\installer.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Inno archive path validation
+        run: make test-inno-paths
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           path: dist/ReSettlered4-${{ needs.version.outputs.version }}-windows-x86_64-setup.exe
