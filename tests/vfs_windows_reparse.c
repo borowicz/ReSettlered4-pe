@@ -511,6 +511,8 @@ int main(void)
                                      sizeof junction_dir);
     check(!has_name(junction_names, junction_count, "secret-only-outside.txt"),
           "enumeration below junction does not expose outside-only names");
+    check(!has_name(junction_names, junction_count, "victim.txt"),
+          "rejected user junction does not fall back to same-path game entries");
     free_names(junction_names, junction_count);
 
     /* A cached directory handle without FILE_SHARE_DELETE pins the subtree.
