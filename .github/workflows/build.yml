@@ -152,6 +152,8 @@ jobs:
             -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF -DSDL_STATIC=OFF
           cmake --build sdl-build
           cmake --install sdl-build
+      - name: Security regression tests
+        run: PKG_CONFIG_PATH="$HOME/sdl/lib/pkgconfig" make test
       - name: Build
         run: PKG_CONFIG_PATH="$HOME/sdl/lib/pkgconfig" make -j"$(sysctl -n hw.ncpu)" tcc
       - name: Package
