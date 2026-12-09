@@ -6,6 +6,15 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <time.h>
+#ifdef _WIN32
+#include <io.h>
+#define VFS_FDOPEN _fdopen
+#define VFS_CLOSE _close
+#else
+#include <unistd.h>
+#define VFS_FDOPEN fdopen
+#define VFS_CLOSE close
+#endif
 
 #include "host.h"
 #include "rt.h"
@@ -930,13 +939,24 @@ static FILE *file_of(uint32_t h)
     return o && o->type == H_FILE ? o->f : NULL;
 }
 
+static FILE *open_vfs_file(const char *path, VfsOpenMode mode, const char *fd_mode)
+{
+    int fd = vfs_open(path, mode);
+    if (fd < 0)
+        return NULL;
+    FILE *f = VFS_FDOPEN(fd, fd_mode);
+    if (!f)
+        VFS_CLOSE(fd);
+    return f;
+}
+
 static void k_CreateFileA(void)
 {
     const char *path = gstr(ARG(0));
     uint32_t access = ARG(1), disp = ARG(4);
-    char host[700];
-    bool exists = vfs_lookup(path, host, sizeof host) && vfs_attributes(path) != 0xffffffffu;
-    bool is_dir = exists && vfs_attributes(path) == 0x10;
+    VfsInfo info;
+    bool exists = vfs_info(path, &info);
+    bool is_dir = exists && info.is_dir;
     FILE *f = NULL;
     uint32_t err = 0;
     if (is_dir)
@@ -946,27 +966,32 @@ static void k_CreateFileA(void)
     else if (exists && disp == CREATE_NEW)
         err = 80;               /* ERROR_FILE_EXISTS */
     else if (!(access & GENERIC_WRITE)) {
-        f = exists ? fopen(host, "rb") : NULL;
+        f = exists ? open_vfs_file(path, VFS_OPEN_READ, "rb") : NULL;
         if (!f)
             err = exists ? 5 : 2;
     } else {
         bool truncate = disp == CREATE_ALWAYS || disp == TRUNCATE_EXISTING || !exists;
-        if (truncate ? !vfs_write_path(path, host, sizeof host) : !vfs_copy_up(path, host, sizeof host))
+        if (truncate) {
+            f = open_vfs_file(path, VFS_OPEN_WRITE, "w+b");
+        } else if (!vfs_copy_up(path)) {
             err = 5;
-        else if (!(f = fopen(host, truncate ? "w+b" : "r+b")))
+        } else {
+            f = open_vfs_file(path, VFS_OPEN_UPDATE, "r+b");
+        }
+        if (!f && !err)
             err = 5;
     }
-    TRACE("CreateFileA(\"%s\", 0x%x, %u) = %s", path, access, disp, f ? host : "failed");
+    TRACE("CreateFileA(\"%s\", 0x%x, %u) = %s", path, access, disp,
+          f ? "opened" : "failed");
     if (!f) {
         win_set_last_error(err);
         RET_STD(7, 0xffffffffu);
         return;
     }
-    /* OPEN_ALWAYS and CREATE_ALWAYS report whether the file was there */
+    /* OPEN_ALWAYS and CREATE_ALWAYS report whether the file was there. */
     win_set_last_error(exists && (disp == OPEN_ALWAYS || disp == CREATE_ALWAYS) ? 183 : 0);
     uint32_t h = handle_new(H_FILE, path);
     handle_get(h)->f = f;
-    handle_get(h)->host = strdup(host);
     RET_STD(7, h);
 }
 
@@ -985,7 +1010,7 @@ static void k_CreateFileMappingA(void)
     if ((protect & 0xff) != PAGE_READONLY || ARG(5))
         fatal("CreateFileMappingA with protection 0x%x%s, called from 0x%08x", protect, ARG(5) ? " and a name" : "",
               RD(ESP));
-    FILE *f = fopen(file->host, "rb");
+    FILE *f = open_vfs_file(file->name, VFS_OPEN_READ, "rb");
     if (!f) {
         win_set_last_error(5);
         RET_STD(6, 0);
@@ -1142,22 +1167,41 @@ static void k_SetEndOfFile(void)
 static void k_CopyFileA(void)
 {
     const char *from = gstr(ARG(0)), *to = gstr(ARG(1));
-    char src[700], dst[700];
     uint32_t err = 0;
-    FILE *in = NULL, *out = NULL;
-    if (!vfs_lookup(from, src, sizeof src) || vfs_attributes(from) == 0xffffffffu || !(in = fopen(src, "rb")))
+    FILE *in = open_vfs_file(from, VFS_OPEN_READ, "rb");
+    FILE *out = NULL;
+    VfsInfo destination;
+    bool destination_exists = vfs_info(to, &destination);
+
+    if (!in)
         err = 2;                /* ERROR_FILE_NOT_FOUND */
-    else if (ARG(2) && vfs_attributes(to) != 0xffffffffu)
+    else if (ARG(2) && destination_exists)
         err = 80;               /* ERROR_FILE_EXISTS */
-    else if (!vfs_write_path(to, dst, sizeof dst) || !(out = fopen(dst, "wb")))
+    else
+        out = open_vfs_file(to, ARG(2) ? VFS_OPEN_NEW : VFS_OPEN_WRITE, "wb");
+    if (!out && !err)
         err = 5;                /* ERROR_ACCESS_DENIED */
+
     char buf[65536];
-    size_t n;
-    while (!err && (n = fread(buf, 1, sizeof buf, in)) > 0)
-        if (fwrite(buf, 1, n, out) != n)
+    while (!err) {
+        size_t n = fread(buf, 1, sizeof buf, in);
+        if (n && fwrite(buf, 1, n, out) != n) {
             err = 112;          /* ERROR_DISK_FULL */
-    if (in)
-        fclose(in);
+            break;
+        }
+        if (ferror(in)) {
+            err = 5;
+            break;
+        }
+        if (feof(in))
+            break;
+        if (!n) {
+            err = 5;
+            break;
+        }
+    }
+    if (in && fclose(in) && !err)
+        err = 5;
     if (out && fclose(out) && !err)
         err = 112;
     TRACE("CopyFileA(\"%s\", \"%s\") = %u", from, to, err);
@@ -1193,18 +1237,18 @@ static bool find_fill(KObject *o, uint32_t data)
         const char *name = o->found[o->next++];
         char guest[600], host[700];
         snprintf(guest, sizeof guest, "%s%s", o->dir, name);
-        struct stat st;
-        if (!vfs_lookup(guest, host, sizeof host) || stat(host, &st))
+        VfsInfo st;
+        if (!vfs_info(guest, &st))
             continue;
         memset(MEM + data, 0, 320);
-        WD(data, S_ISDIR(st.st_mode) ? 0x10 : 0x80);
-        uint64_t ft = (uint64_t)st.st_mtime * 10000000ull + 116444736000000000ull;
+        WD(data, st.is_dir ? 0x10 : 0x80);
+        uint64_t ft = (uint64_t)st.mtime * 10000000ull + 116444736000000000ull;
         for (int k = 0; k < 3; k++) {
             WD(data + 4 + 8 * k, (uint32_t)ft);
             WD(data + 8 + 8 * k, (uint32_t)(ft >> 32));
         }
-        WD(data + 32, (uint32_t)((uint64_t)st.st_size >> 32));
-        WD(data + 28, (uint32_t)st.st_size);
+        WD(data + 32, (uint32_t)(st.size >> 32));
+        WD(data + 28, (uint32_t)st.size);
         snprintf((char *)MEM + data + 44, 260, "%s", name);
         return true;
     }
