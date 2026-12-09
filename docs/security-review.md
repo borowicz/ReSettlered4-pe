@@ -7,7 +7,7 @@
 - **F-03 (macOS code signing):** Developer ID signing and notarization remain open.
 - **F-04 (VFS confinement):** POSIX user-data operations merged in PR #4; Windows handle-relative implementation, process-lifetime directory-handle pinning and a Windows regression target are proposed in PR #11; Windows validation remains pending.
 - **F-05 (JSON parser):** bounded parsing and Unicode/grammar validation merged in PR #3; fuzzing remains recommended.
-- **F-06 (Inno Setup parser):** parser bounds hardening and an in-memory ASan/UBSan libFuzzer harness are proposed in PR #10; CI smoke execution and sustained fuzzing remain pending.
+- **F-06 (Inno Setup parser):** parser bounds hardening and an in-memory ASan/UBSan libFuzzer harness merged in PR #10; CI smoke execution and sustained fuzzing remain pending.
 - **F-07 (RecompLauncher filesystem operations):** path-based TOCTOU review and adversarial tests remain open.
 - **F-08 (CI supply chain):** Action pinning, token least privilege and build-tool hashes merged in PR #6; package-manager locking and provenance remain open.
 - **F-09 (VFS copy-up I/O):** checked temporary-file copy-up merged in PR #2.
@@ -102,7 +102,7 @@ On POSIX, the VFS now resolves writable user-data paths from a pinned root direc
 
 Regression cases were added for symlinked parents/leaves, hard links, normal nested writes, copy-up, enumeration and no-user-directory behavior. The tests are source-level coverage only; this repository has not reported an Actions run or verified CI result for the remediation.
 
-The `_WIN32` VFS fallback remains path-based. This PR does **not** close the Windows reparse-point/junction risk. The installed read-only game layer also retains path-based lookup.
+The `_WIN32` VFS on the original reviewed revision used path-based operations for writable user data. PR #11 proposes replacing that path with handle-relative traversal and no-follow checks; Windows compile/test validation remains pending. The immutable game layer still uses path-based lookup as a separate host-configured trust boundary.
 
 **Remaining remediation**
 - Confirm that the Windows handle-relative implementation and directory-handle cache pass the Windows CI and adversarial regression suite in PR #11.
