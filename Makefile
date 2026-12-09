@@ -296,7 +296,16 @@ endif
 
 # Strict JSON parser regression tests; independent of the runtime and SDL.
 TEST_JSON := $(BUILD)/tests/json_parser
-test: test-vfs test-json test-sha256
+test: test-vfs test-json test-sha256 test-inno-paths
+.PHONY: test-inno-paths
+TEST_INNO_PATHS := $(BUILD)/tests/inno_paths
+test-inno-paths: $(TEST_INNO_PATHS)
+	$(TEST_INNO_PATHS)
+
+$(TEST_INNO_PATHS): tests/inno_paths.c runtime/inno.c runtime/inno.h third_party/lzma/LzmaDec.c $(wildcard third_party/tinf/*.c)
+	@mkdir -p $(dir $@)
+	$(CC) $(filter-out -MMD -MP,$(CFLAGS)) $(WARN) $(SDL_CFLAGS) -DINNO_TESTING=1 -Iruntime -o $@ tests/inno_paths.c runtime/inno.c third_party/lzma/LzmaDec.c $(wildcard third_party/tinf/*.c) $(SDL_LIBS) -lm
+
 test-json: $(TEST_JSON)
 	$(TEST_JSON)
 

@@ -565,7 +565,61 @@ static bool for_english(const char *check)
     return false;
 }
 
-/* a relative path below the game folder, with / */
+#ifdef _WIN32
+static unsigned char ascii_upper(unsigned char c)
+{
+    return c >= 'a' && c <= 'z' ? (unsigned char)(c - ('a' - 'A')) : c;
+}
+
+static bool ascii_name_is(const char *name, size_t length, const char *reserved)
+{
+    size_t expected = strlen(reserved);
+    if (length != expected)
+        return false;
+    for (size_t i = 0; i < length; i++)
+        if (ascii_upper((unsigned char)name[i]) != (unsigned char)reserved[i])
+            return false;
+    return true;
+}
+
+/* Win32 resolves DOS device names even when they appear below a directory.
+ * Reject those aliases, trailing dots/spaces and characters Win32 cannot name. */
+static bool windows_safe_component(const char *name, size_t length)
+{
+    if (!length || name[length - 1] == '.' || name[length - 1] == ' ')
+        return false;
+    for (size_t i = 0; i < length; i++) {
+        unsigned char c = (unsigned char)name[i];
+        if (c < 0x20 || c == '<' || c == '>' || c == '"' ||
+            c == '|' || c == '?' || c == '*')
+            return false;
+    }
+
+    size_t base = 0;
+    while (base < length && name[base] != '.')
+        base++;
+    while (base && name[base - 1] == ' ')
+        base--;
+
+    if (ascii_name_is(name, base, "CON") || ascii_name_is(name, base, "PRN") ||
+        ascii_name_is(name, base, "AUX") || ascii_name_is(name, base, "NUL") ||
+        ascii_name_is(name, base, "CONIN$") || ascii_name_is(name, base, "CONOUT$") ||
+        ascii_name_is(name, base, "CLOCK$"))
+        return false;
+    bool com_or_lpt = ascii_name_is(name, 3, "COM") ||
+                      ascii_name_is(name, 3, "LPT");
+    if (base == 4 && com_or_lpt && name[3] >= '1' && name[3] <= '9')
+        return false;
+    /* Windows also reserves COM/LPT with superscript 1, 2 and 3. */
+    if (base == 5 && com_or_lpt && name[3] == (char)0xc2 &&
+        ((unsigned char)name[4] == 0xb9 || (unsigned char)name[4] == 0xb2 ||
+         (unsigned char)name[4] == 0xb3))
+        return false;
+    return true;
+}
+#endif
+
+/* A relative path below the game folder, with / separators. */
 static bool safe_path(char *p)
 {
     for (char *c = p; *c; c++)
@@ -579,10 +633,28 @@ static bool safe_path(char *p)
         size_t n = strcspn(c, "/");
         if (n == 0 || (n == 1 && c[0] == '.') || (n == 2 && c[0] == '.' && c[1] == '.'))
             return false;
+#ifdef _WIN32
+        if (!windows_safe_component(c, n))
+            return false;
+#endif
         c += n + (c[n] == '/');
     }
     return true;
 }
+
+#ifdef INNO_TESTING
+bool inno_test_safe_path(const char *path)
+{
+    if (!path)
+        return false;
+    size_t length = strlen(path);
+    if (length >= ARG_LEN)
+        return false;
+    char copy[ARG_LEN];
+    memcpy(copy, path, length + 1);
+    return safe_path(copy);
+}
+#endif
 
 typedef struct {
     char *check, *after, *before;
