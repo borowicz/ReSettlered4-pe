@@ -5,16 +5,16 @@
 - **F-01 (updater integrity):** SHA-256 verification against GitHub release asset metadata merged in PR #7; an independently signed manifest remains open.
 - **F-02 (Discord Rich Presence):** default OFF with explicit opt-in merged in PR #5.
 - **F-03 (macOS code signing):** Developer ID signing and notarization remain open.
-- **F-04 (VFS confinement):** POSIX user-data operations merged in PR #4; Windows handle-relative implementation, fail-closed directory enumeration and junction tests are proposed in Draft PR #11. Draft PR #14 adds macOS POSIX regression execution. No platform CI result is available.
-- **F-05 (JSON parser):** bounded parsing and Unicode/grammar validation merged in PR #3; Draft PR #12 adds a no-write LibFuzzer harness and Linux x86_64 ASan/UBSan smoke. Execution and sustained fuzzing remain pending.
-- **F-06 (Inno Setup parser):** parser bounds hardening and no-write ASan/UBSan harness merged in PR #10; Draft PR #15 adds Windows archive-path component validation. CI execution, sustained fuzzing and race-resistant extraction remain open.
+- **F-04 (VFS confinement):** POSIX and Windows handle-relative user-data VFS changes are merged in PRs #4 and #11; PR #14 adds macOS regression-test wiring. Windows compilation/tests and macOS/Linux test execution remain pending because Actions has no event triggers.
+- **F-05 (JSON parser):** bounded parsing and Unicode/grammar validation are merged in PR #3; PR #12 adds a no-write LibFuzzer harness and Linux x86_64 ASan/UBSan smoke target. No fuzz run is verified; sustained fuzzing remains pending.
+- **F-06 (Inno Setup parser):** parser bounds hardening and no-write ASan/UBSan harness are merged in PR #10; PR #15 adds Windows archive-path component validation. Tests/fuzzing are unexecuted and race-resistant extraction remains open.
 - **F-07 (RecompLauncher filesystem operations):** open. Link/reparse checks are followed by separate pathname-based copy, enumeration, deletion and lock operations; handle-relative operations and adversarial race tests remain open.
-- **F-08 (CI supply chain):** Action pinning, least-privilege tokens and selected build-tool hashes merged in PR #6; Draft PR #13 adds SBOM, checksums and GitHub/Sigstore attestations plus a non-publishing release-validation dispatch. Package-manager locking and workflow execution remain open.
-- **F-09 (VFS copy-up I/O):** checked temporary-file copy-up merged in PR #2 and deterministic fault injection added in PR #8; Draft PR #14 adds macOS regression execution. All test execution remains unverified.
+- **F-08 (CI supply chain):** Action pinning, least-privilege tokens and selected build-tool hashes are merged in PR #6; PR #13 adds SBOM, checksums and GitHub/Sigstore attestation steps. No SBOM or attestation has been generated or verified; package-manager locking remains open.
+- **F-09 (VFS copy-up I/O):** checked temporary-file copy-up is merged in PR #2, deterministic fault injection in PR #8 and macOS test wiring in PR #14. All test execution remains unverified.
 
 **Review date:** 2026-12-09  
 **Reviewed upstream revision:** `513ff52a20412465a9a4c9a75b1f14ae6e5d1855` (v1.0.3)  
-**Method:** static source and workflow review, followed by scoped remediation PRs. No full packaged application build, complete integration test run, fuzzing campaign or release-binary analysis has been completed.
+**Method:** static source and workflow review, followed by scoped remediation PRs. No full packaged application build, complete integration test run, fuzzing campaign or release-binary analysis has been completed. The fork's `.github/workflows/build.yml` has `on: {}` (no automatic or manual event triggers); the GitHub Actions API still reports the workflow object as active, and no workflow runs are present.
 
 This document is a working audit. Findings are not security advisories and should not be treated as proof of exploitability until reproduced with tests.
 
@@ -25,10 +25,10 @@ The project has a privacy-minimal design: no first-party analytics or automatic 
 The highest-priority remaining concerns are:
 
 1. The updater now checks an asset SHA-256 from GitHub release metadata (PR #7), but there is still no independently signed release manifest or publisher signature.
-2. POSIX writable VFS operations use directory-relative no-follow access (PR #4). Windows handle-relative traversal, reparse rejection and directory enumeration are proposed in PR #11, but no Windows compile/test result exists.
-3. JSON parser hardening is merged (PR #3), with ASan/UBSan fuzz coverage proposed in PR #12. Inno parser bounds hardening and its no-write fuzz harness merged in PR #10; PR #15 adds Windows archive-path checks, but fuzz execution and actual extraction confinement remain open.
+2. POSIX and Windows writable VFS operations now use directory-relative/handle-relative confinement (PRs #4 and #11). The Windows code has not been compiled or run; the game layer and configured user-data root parent remain explicit trust boundaries.
+3. JSON parser hardening and fuzz coverage are integrated (PRs #3 and #12), but fuzzing has not run. Inno parser bounds hardening and no-write fuzz harness are merged in PR #10; PR #15 adds Windows archive-path checks, but actual extraction confinement remains open.
 4. macOS packages remain ad-hoc signed rather than Developer ID signed and notarized.
-5. CI action refs and selected downloaded tool inputs are pinned/verified (PR #6). PR #13 proposes SBOM/checksum/provenance generation with a non-publishing validation path; Homebrew/MSYS2/apt inputs remain rolling.
+5. CI action refs and selected downloaded tool inputs are pinned/verified (PR #6). PR #13 integrates SBOM/checksum/provenance generation steps, but workflow execution is disabled on this fork; Homebrew/MSYS2/apt inputs remain rolling.
 
 ## Privacy and network inventory
 
@@ -96,24 +96,24 @@ The activity can contain the game mode, map filename and elapsed time. The appli
 ### F-04 — VFS path checks do not prevent symlink traversal in writable data
 
 **Severity:** High (filesystem boundary)  
-**Status:** POSIX implementation merged in PR #4. Draft PR #11 proposes Windows handle-relative traversal, reparse/junction checks and fail-closed enumeration. Draft PR #14 adds macOS execution of the POSIX test suite. Neither platform CI result is available.
+**Status:** POSIX implementation merged in PR #4 and Windows handle-relative implementation merged in PR #11. PR #14 wires the POSIX regression suite into macOS jobs. No Windows compile/test or macOS test result is available.
 
 On POSIX, the VFS now resolves writable user-data paths from a pinned root directory descriptor. Intermediate components are opened with `openat(..., O_NOFOLLOW)`; leaf metadata uses `fstatat(..., AT_SYMLINK_NOFOLLOW)`; file reads/writes, metadata, copy-up, mkdir, delete and user-layer enumeration use descriptor-relative operations. It rejects symlink components, case-folding ambiguities, hard-linked regular files and cross-device subdirectories. Win32 guest file handles store canonical guest paths and reopen through the VFS instead of retaining arbitrary host paths.
 
 Regression cases were added for symlinked parents/leaves, hard links, normal nested writes, copy-up, enumeration and no-user-directory behavior. The tests are source-level coverage only; this repository has not reported an Actions run or verified CI result for the remediation.
 
-The `_WIN32` writable user-data path is replaced with handle-relative traversal in Draft PR #11. Its validation is pending. The immutable game layer retains path-based lookup as a separate host-configured trust boundary.
+The `_WIN32` writable user-data path now uses handle-relative traversal (PR #11). Its compilation and runtime validation are pending. The immutable game layer retains path-based lookup as a separate host-configured trust boundary.
 
 **Remaining remediation**
-- Run PR #11's Windows VFS regression target and normal Windows build; the NTFS junction test must pass and must not be skipped.
+- Run `make test-windows-vfs` and the normal Windows build locally; the NTFS junction test must pass and must not be skipped.
 - Extend Windows tests with concurrent child-replacement stress and copy-up failure injection.
-- Obtain passing POSIX VFS test runs on Linux and macOS through PR #14.
+- Run the POSIX VFS regression suite locally on Linux and macOS through `make test`.
 - Verify that reads, writes, copy-up, delete and directory enumeration cannot escape configured roots.
 
 ### F-05 — Custom JSON parser has incomplete input validation
 
 **Severity:** Medium (robustness / parser attack surface)  
-**Status:** Parser hardening and regression tests merged in PR #3; Draft PR #12 adds a no-write LibFuzzer harness and Linux x86_64 ASan/UBSan smoke target. No execution result or sustained fuzz campaign is verified.
+**Status:** Parser hardening and regression tests merged in PR #3; the no-write LibFuzzer harness and Linux x86_64 ASan/UBSan smoke target are merged in PR #12. No execution result or sustained fuzz campaign is verified.
 
 `recomp/json.c` now has a length-aware `json_parse_n()` entry point. Production call sites pass actual buffer lengths. Parsing enforces an 8 MiB input cap, 1 MiB decoded-string cap, 100,000-value limit and 64-level nesting limit. It validates complete JSON number/literal grammar, rejects trailing root data, validates raw UTF-8 and Unicode escapes, combines UTF-16 surrogate pairs, and rejects malformed or unpaired surrogates. Object/array storage grows geometrically.
 
@@ -127,7 +127,7 @@ Regression tests cover valid values, malformed escapes and numbers, invalid UTF-
 ### F-06 — Inno Setup parser is a large untrusted-input attack surface
 
 **Severity:** High (attack surface; exploitability not established)  
-**Status:** Parser bounds hardening and no-write ASan/UBSan harness merged in PR #10. Draft PR #15 adds Windows-specific rejection of DOS device aliases, reserved/control characters and trailing dots/spaces with deterministic tests. No CI run is verified. Extraction still uses path-based SDL_CreateDirectory and SDL_IOFromFile; staging-directory replacement remains open.
+**Status:** Parser bounds hardening and no-write ASan/UBSan harness merged in PR #10. PR #15 adds Windows-specific rejection of DOS device aliases, reserved/control characters and trailing dots/spaces with deterministic tests. Those tests have not run. Extraction still uses path-based SDL_CreateDirectory and SDL_IOFromFile; staging-directory replacement remains open.
 
 `runtime/inno.c` parses PE resources, Inno Setup headers, LZMA blocks, chunk tables, GOG script-call strings, data entries and archive paths. PR #10 adds the following source-level protections:
 
@@ -169,7 +169,7 @@ The link check and later filesystem operation are separate path-based operations
 **Severity:** Medium  
 **Status:** Action pinning, least-privilege token permissions and selected download hashes merged in PR #6. Draft PR #13 adds SPDX SBOM, SHA256SUMS and GitHub/Sigstore attestations; its non-publishing workflow_dispatch validation path and tag-based publication path have not run. Homebrew/MSYS2/apt inputs remain rolling.
 
-`.github/workflows/build.yml` now pins all referenced GitHub Actions to full commit SHAs, disables persisted checkout credentials in jobs that do not push, and sets the default workflow token permission to `contents: read`. Release and nightly jobs retain the explicit `contents: write` override needed to publish releases. The SDL 3.4.22 source archive and AppImageTool 1.9.1 binaries are pinned by SHA-256 and verified before use. Draft PR #13 adds release-only SPDX SBOM, SHA256SUMS and GitHub/Sigstore attestations, with a non-publishing workflow_dispatch validation path; neither that dry-run nor a tag release has been executed. Homebrew/MSYS2/apt package inputs remain rolling dependencies.
+`.github/workflows/build.yml` now pins all referenced GitHub Actions to full commit SHAs, disables persisted checkout credentials in jobs that do not push, and sets the default workflow token permission to `contents: read`. Release and nightly jobs retain the explicit `contents: write` override needed to publish releases. The SDL 3.4.22 source archive and AppImageTool 1.9.1 binaries are pinned by SHA-256 and verified before use. PR #13 adds release-time SPDX SBOM, SHA256SUMS and GitHub/Sigstore attestations. No workflow event triggers are configured in this fork, so neither generation nor verification has run. Homebrew/MSYS2/apt package inputs remain rolling dependencies.
 
 **Remediation checklist**
 - [x] Pin every GitHub Action to a full commit SHA.
@@ -177,21 +177,21 @@ The link check and later filesystem operation are separate path-based operations
 - [x] Default the workflow token to `contents: read`; retain write access only for release/nightly jobs.
 - [x] Pin SDL 3.4.22 and AppImageTool 1.9.1 assets with SHA-256 checks.
 - [ ] Lock Homebrew and MSYS2 package inputs to reviewed versions or immutable snapshots.
-- [ ] Generate an SBOM for every platform package.
-- [ ] Publish provenance/attestation bound to the source commit and workflow.
+- [x] Add release workflow steps for SPDX SBOM and Sigstore attestations (PR #13).
+- [ ] Execute the release workflow on a supported public-repository plan and verify the resulting SBOM/checksums/attestations.
 - [ ] Protect release tags and separate release signing credentials from build/test jobs.
 
 ### F-09 — VFS copy-up ignores partial I/O failures
 
 **Severity:** Medium (data integrity)  
-**Status:** Core fix merged in PR #2; POSIX fault-injection coverage added in PR #8. Draft PR #14 adds `make test` to both macOS architecture jobs. No Linux/macOS test result is currently verified.
+**Status:** Core fix merged in PR #2; POSIX fault-injection coverage added in PR #8. PR #14 adds `make test` to both macOS architecture jobs. No Linux/macOS test result is currently verified.
 
 `vfs_copy_up()` now writes to an exclusively created temporary file beside the destination, checks every read/write and stream error, checks flush/close results, and publishes only after a complete copy. Failed copies remove the temporary file and do not truncate an existing user-layer file. A later descriptor-relative POSIX implementation uses `openat`/no-follow operations and no-replace publication.
 
 Regression cases cover binary copy, preservation of an existing override, missing source behavior and failed-copy cleanup. PR #8 adds a separate POSIX harness that injects short writes, `ENOSPC`, read errors, `fsync` failure and delayed output `close` failure. The harness is wired into `make test`; it has not been executed in this environment, and the repository still exposes no CI run.
 
 **Remaining remediation**
-- Obtain passing Linux and macOS `make test` results through PR #14 and inspect every injected failure case.
+- Run `make test` on Linux and macOS locally and inspect every injected failure case.
 - Keep Windows copy-up/reparse-point handling covered by PR #11; add failure injection where possible.
 
 ## Supply-chain and platform notes
@@ -205,7 +205,8 @@ Regression cases cover binary copy, preservation of an existing override, missin
 
 - [ ] Complete network-call inventory, including SDL and bundled compiler libraries.
 - [x] Add POSIX VFS symlink/hardlink regression cases and descriptor-relative confinement (PR #4).
-- [ ] Run POSIX VFS tests on Linux/macOS; implement and test Windows reparse-point/junction confinement.
+- [x] Implement Windows handle-relative VFS confinement and regression fixtures (PR #11).
+- [ ] Run POSIX VFS tests on Linux/macOS and compile/run the Windows reparse-point/junction suite.
 - [x] Harden JSON grammar, bounds and Unicode validation; add parser regression tests (PR #3).
 - [x] Add a no-write ASan/UBSan libFuzzer harness, format dictionary and positive/negative structural corpus for Inno parsing (PR #10; execution pending).
 - [ ] Obtain a successful fuzz smoke run, then run a sustained campaign with a known-good GOG installer corpus and retain minimized regressions.
@@ -215,7 +216,8 @@ Regression cases cover binary copy, preservation of an existing override, missin
 - [ ] Publish and verify an independently signed update manifest (Ed25519).
 - [ ] Add Developer ID signing, Hardened Runtime and notarization for macOS releases.
 - [x] Pin GitHub Actions, SDL and AppImageTool; restrict workflow token permissions (PR #6).
-- [ ] Lock Homebrew/MSYS2 inputs; add SBOM and provenance attestation.
+- [ ] Lock Homebrew/MSYS2 inputs.
+- [x] Add release workflow definitions for SBOM and provenance (PR #13); execution and verification pending.
 - [ ] Inspect release binaries and run dynamic tests on all supported platforms.
 
 ## Evidence and limits
