@@ -24,6 +24,15 @@
 #define CHUNK_COMPRESSED 0x80
 /* no part GOG writes comes near this; it only keeps a broken file from asking for gigabytes */
 #define MAX_PART (256u << 20)
+#ifndef INNO_MAX_HEADER_STORED
+#define INNO_MAX_HEADER_STORED (64u << 20)
+#endif
+#ifndef INNO_MAX_HEADER_DECOMPRESSED
+#define INNO_MAX_HEADER_DECOMPRESSED (256u << 20)
+#endif
+#ifndef INNO_MAX_STRING
+#define INNO_MAX_STRING (1u << 20)
+#endif
 
 typedef struct {
     SDL_IOStream *f;
@@ -205,8 +214,12 @@ static bool find_offsets(Setup *s, uint32_t *headers, uint32_t *data)
     uint8_t e[16], t[44];
     if (!rva_offset(sec, nsec, le32(opt + 96 + 2 * 8), &base) || !resource_entry(s, base, 0, 10, &at) ||
         !(at >> 31) || !resource_entry(s, base, at & 0x7fffffff, 11111, &at) || !(at >> 31) ||
-        !resource_entry(s, base, at & 0x7fffffff, -1, &at) || at >> 31 || !read_at(s, base + at, e, sizeof e) ||
-        !rva_offset(sec, nsec, le32(e), &off) || le32(e + 4) < sizeof t || !read_at(s, off, t, sizeof t))
+        !resource_entry(s, base, at & 0x7fffffff, -1, &at) || at >> 31)
+        return fail(s, "the file is no Inno Setup installer: it has no offset table (resource 11111)");
+    uint64_t resource_data = (uint64_t)base + at;
+    if (resource_data < base || !read_at(s, resource_data, e, sizeof e) ||
+        !rva_offset(sec, nsec, le32(e), &off) || le32(e + 4) < sizeof t ||
+        !read_at(s, off, t, sizeof t))
         return fail(s, "the file is no Inno Setup installer: it has no offset table (resource 11111)");
     static const uint8_t magic[12] = {'r', 'D', 'l', 'P', 't', 'S', 0xcd, 0xe6, 0xd7, 0x7b, 0x0b, 0x2a};
     if (memcmp(t, magic, sizeof magic) || tinf_crc32(t, 40) != le32(t + 40))
@@ -240,7 +253,7 @@ static uint8_t *read_block(Setup *s, uint64_t *off, size_t *size)
     if (!read_at(s, *off, h, sizeof h))
         return NULL;
     uint32_t stored = le32(h + 4);
-    if (tinf_crc32(h + 4, 5) != le32(h) || stored > 64u << 20) {
+    if (tinf_crc32(h + 4, 5) != le32(h) || stored > INNO_MAX_HEADER_STORED) {
         fail(s, "a header block of the installer is damaged");
         return NULL;
     }
@@ -277,7 +290,7 @@ static uint8_t *read_block(Setup *s, uint64_t *off, size_t *size)
     for (;;) {
         if (len == cap || !out) {
             cap = out ? cap * 2 : cap;
-            uint8_t *more = cap <= 256u << 20 ? realloc(out, cap) : NULL;
+            uint8_t *more = cap <= INNO_MAX_HEADER_DECOMPRESSED ? realloc(out, cap) : NULL;
             if (!more) {
                 LzmaDec_Free(&dec, &lzma_allocator);
                 fail(s, "a header block of the installer does not fit into memory");
@@ -348,31 +361,61 @@ static void skip_strings(Reader *r, int k)
 /* the next string, UTF-16 as the Unicode installer writes it, in UTF-8 */
 static char *utf8_string(Reader *r)
 {
-    size_t n;
+    size_t n = 0;
     const uint8_t *p = string(r, &n);
-    char *s = malloc(n / 2 * 3 + 1), *o = s;
+    if (!p || (n & 1u) || n > INNO_MAX_STRING) {
+        r->bad = true;
+        return NULL;
+    }
+
+    /* Three UTF-8 bytes per UTF-16 code unit is a conservative upper bound. */
+    size_t capacity = (n / 2u) * 3u + 1u;
+    char *s = malloc(capacity);
     if (!s)
         return NULL;
-    for (size_t i = 0; p && i + 1 < n; i += 2) {
-        uint32_t c = le16(p + i);
-        if (c >= 0xd800 && c < 0xdc00 && i + 3 < n && le16(p + i + 2) >= 0xdc00 && le16(p + i + 2) < 0xe000) {
-            c = 0x10000 + ((c - 0xd800) << 10) + (le16(p + i + 2) - 0xdc00u);
-            i += 2;
+    char *o = s;
+
+    for (size_t i = 0; i < n; i += 2) {
+        uint32_t codepoint = le16(p + i);
+        if (!codepoint) {
+            r->bad = true;      /* the public representation is NUL-terminated */
+            free(s);
+            return NULL;
         }
-        if (c < 0x80) {
-            *o++ = (char)c;
-        } else if (c < 0x800) {
-            *o++ = (char)(0xc0 | c >> 6);
-            *o++ = (char)(0x80 | (c & 0x3f));
-        } else if (c < 0x10000) {
-            *o++ = (char)(0xe0 | c >> 12);
-            *o++ = (char)(0x80 | (c >> 6 & 0x3f));
-            *o++ = (char)(0x80 | (c & 0x3f));
+        if (codepoint >= 0xd800 && codepoint <= 0xdbff) {
+            if (i + 3 >= n) {
+                r->bad = true;
+                free(s);
+                return NULL;
+            }
+            uint32_t low = le16(p + i + 2);
+            if (low < 0xdc00 || low > 0xdfff) {
+                r->bad = true;
+                free(s);
+                return NULL;
+            }
+            codepoint = 0x10000 + ((codepoint - 0xd800) << 10) + (low - 0xdc00);
+            i += 2;
+        } else if (codepoint >= 0xdc00 && codepoint <= 0xdfff) {
+            r->bad = true;
+            free(s);
+            return NULL;
+        }
+
+        if (codepoint < 0x80) {
+            *o++ = (char)codepoint;
+        } else if (codepoint < 0x800) {
+            *o++ = (char)(0xc0 | (codepoint >> 6));
+            *o++ = (char)(0x80 | (codepoint & 0x3f));
+        } else if (codepoint < 0x10000) {
+            *o++ = (char)(0xe0 | (codepoint >> 12));
+            *o++ = (char)(0x80 | ((codepoint >> 6) & 0x3f));
+            *o++ = (char)(0x80 | (codepoint & 0x3f));
         } else {
-            *o++ = (char)(0xf0 | c >> 18);
-            *o++ = (char)(0x80 | (c >> 12 & 0x3f));
-            *o++ = (char)(0x80 | (c >> 6 & 0x3f));
-            *o++ = (char)(0x80 | (c & 0x3f));
+            *o++ = (char)(0xf0 | (codepoint >> 18));
+            *o++ = (char)(0x80 | ((codepoint >> 12) & 0x3f));
+            *o++ = (char)(0x80 | ((codepoint >> 6) & 0x3f));
+            *o++ = (char)(0x80 | (codepoint & 0x3f));
         }
     }
     *o = 0;
