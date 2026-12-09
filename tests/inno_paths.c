@@ -48,6 +48,10 @@ int main(void)
     reject("AUX.txt");
     reject("COM1.bin");
     reject("LPT9.txt");
+    reject("COM\xC2\xB9.txt");
+    reject("COM\xC2\xB2.txt");
+    reject("COM\xC2\xB3.txt");
+    reject("LPT\xC2\xB9.log");
     reject("CONIN$");
     reject("CONOUT$");
     reject("CLOCK$");
