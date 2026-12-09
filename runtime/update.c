@@ -102,6 +102,54 @@ static bool official_asset_url(const char *value)
            value[sizeof prefix - 1] != 0;
 }
 
+static bool hash_download(const char *path, char digest[65], uint64_t *file_size)
+{
+    SDL_IOStream *stream = SDL_IOFromFile(path, "rb");
+    if (!stream)
+        return false;
+
+    Sha256Context ctx;
+    sha256_init(&ctx);
+    uint8_t buffer[64 * 1024];
+    uint64_t total = 0;
+    bool ok = true;
+
+    for (;;) {
+        size_t n = SDL_ReadIO(stream, buffer, sizeof buffer);
+        SDL_IOStatus status = SDL_GetIOStatus(stream);
+        if (n) {
+            if (UINT64_MAX - total < (uint64_t)n) {
+                ok = false;
+                break;
+            }
+            total += (uint64_t)n;
+            sha256_update(&ctx, buffer, n);
+        }
+        if (status == SDL_IO_STATUS_ERROR || status == SDL_IO_STATUS_NOT_READY ||
+            status == SDL_IO_STATUS_READONLY || status == SDL_IO_STATUS_WRITEONLY) {
+            ok = false;
+            break;
+        }
+        if (!n) {
+            if (status != SDL_IO_STATUS_EOF)
+                ok = false;
+            break;
+        }
+    }
+
+    if (!SDL_CloseIO(stream))
+        ok = false;
+    if (!ok) {
+        memset(&ctx, 0, sizeof ctx);
+        return false;
+    }
+
+    sha256_final(&ctx, digest);
+    if (file_size)
+        *file_size = total;
+    return true;
+}
+
 #ifdef LINUX_FOLDERS
 static const char *appimage_path(void)
 {
@@ -366,9 +414,11 @@ static int SDLCALL check_thread(void *data)
         snprintf(url, sizeof url, "%s", link->str);
         snprintf(file, sizeof file, "%s%s", dir, name->str);
     }
-    if (malformed_asset) {
+    if (malformed_asset || matches != 1 || !url[0]) {
         json_free(j);
-        fail("%s", "the release has missing, duplicate or invalid asset integrity metadata");
+        fail("%s", matches > 1 || malformed_asset ?
+             "the release has missing, duplicate or invalid asset integrity metadata" :
+             "the release has no supported update asset");
         return 0;
     }
     json_free(j);
@@ -526,7 +576,7 @@ static int SDLCALL install_thread(void *data)
     char actual_digest[65];
     uint64_t downloaded_size = 0;
     if (!asset_sha256[0] || size <= 0 ||
-        !sha256_file(file, actual_digest, &downloaded_size) ||
+        !hash_download(file, actual_digest, &downloaded_size) ||
         downloaded_size != (uint64_t)size ||
         strcmp(actual_digest, asset_sha256)) {
         SDL_RemovePath(file);
