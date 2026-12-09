@@ -248,7 +248,7 @@ int main(void)
     WCHAR file_link[MAX_PATH], hidden_link[MAX_PATH], dir_link[MAX_PATH], hidden_dir[MAX_PATH];
     WCHAR junction[MAX_PATH], game_link_file[MAX_PATH], game_dir[MAX_PATH];
     WCHAR game_dir_victim[MAX_PATH], game_junction[MAX_PATH], game_junction_victim[MAX_PATH];
-    WCHAR safe_dir[MAX_PATH], safe_file[MAX_PATH], normal_file[MAX_PATH];
+    WCHAR safe_dir[MAX_PATH], safe_file[MAX_PATH], normal_file[MAX_PATH], ansi_file[MAX_PATH];
     WCHAR copy_source[MAX_PATH], copy_destination[MAX_PATH], created_outside[MAX_PATH];
     WCHAR created_dir_outside[MAX_PATH], pinned_dir[MAX_PATH], moved_pinned[MAX_PATH];
 
@@ -286,6 +286,7 @@ int main(void)
     join_path(safe_dir, MAX_PATH, user, L"safe");
     join_path(safe_file, MAX_PATH, safe_dir, L"nested-file.txt");
     join_path(normal_file, MAX_PATH, user, L"normal.txt");
+    join_path(ansi_file, MAX_PATH, user, L"caf\u00e9.txt");
     join_path(copy_source, MAX_PATH, game, L"copy-source.txt");
     join_path(copy_destination, MAX_PATH, user, L"copy-source.txt");
     join_path(created_outside, MAX_PATH, outside, L"created.txt");
@@ -447,6 +448,16 @@ int main(void)
     check(_close(normal_fd) == 0, "close normal file");
     check(file_equals(normal_file, "normal"), "normal file contents are correct");
 
+    write_file(ansi_file, "ANSI filename");
+    const char ansi_guest[] = "C:\\Settlers4\\caf\xe9.txt";
+    int ansi_fd = vfs_open(ansi_guest, VFS_OPEN_READ);
+    check(ansi_fd >= 0, "guest code-page 1252 filename opens correctly");
+    char ansi_contents[32] = {0};
+    int ansi_bytes = _read(ansi_fd, ansi_contents, sizeof ansi_contents - 1);
+    check(ansi_bytes == 13 && !memcmp(ansi_contents, "ANSI filename", 13),
+          "read non-ASCII guest filename contents");
+    check(_close(ansi_fd) == 0, "close non-ASCII guest filename");
+    
     check(vfs_copy_up("C:\\Settlers4\\copy-source.txt"),
           "copy-up from trusted game layer succeeds");
     check(file_equals(copy_destination, "copy-up from game layer"),
@@ -465,6 +476,8 @@ int main(void)
               "enumeration omits an unpaired directory symlink");
     check(!has_name(names, count, "hardlink.txt"),
           "enumeration omits a hard link with an outside alias");
+    check(has_name(names, count, ansi_guest + strlen("C:\\Settlers4\\")),
+          "enumeration returns filenames in the emulated ANSI code page");
     free_names(names, count);
 
     char **junction_names = NULL, junction_dir[600];
@@ -490,6 +503,7 @@ int main(void)
     remove_file_if_present(copy_destination);
     remove_file_if_present(copy_source);
     remove_file_if_present(normal_file);
+    remove_file_if_present(ansi_file);
     remove_file_if_present(safe_file);
     remove_directory_if_present(safe_dir);
     remove_directory_if_present(moved_pinned);
