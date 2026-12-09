@@ -64,7 +64,7 @@ jobs:
       - name: Packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends cmake ninja-build patchelf gcc-11 binutils \
+          sudo apt-get install -y --no-install-recommends cmake ninja-build patchelf gcc-11 clang binutils \
             libasound2-dev libpulse-dev libpipewire-0.3-dev libx11-dev libxext-dev \
             libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxtst-dev \
             libxkbcommon-dev libwayland-dev libdecor-0-dev libegl1-mesa-dev \
@@ -75,8 +75,6 @@ jobs:
         with:
           path: ~/sdl
           key: sdl-${{ env.SDL_VERSION }}-ubuntu-22.04-${{ matrix.arch }}
-      - name: Security regression tests
-        run: make test
       - name: SDL3
         if: steps.sdl-cache.outputs.cache-hit != 'true'
         run: |
@@ -89,6 +87,11 @@ jobs:
             -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF -DSDL_STATIC=OFF
           cmake --build sdl-build
           cmake --install sdl-build
+      - name: Security regression tests
+        run: PKG_CONFIG_PATH="$HOME/sdl/lib/pkgconfig" make test
+      - name: Inno parser ASan/UBSan fuzz smoke
+        if: matrix.arch == 'x86_64'
+        run: PKG_CONFIG_PATH="$HOME/sdl/lib/pkgconfig" make inno-fuzz-smoke
       - name: Build
         run: PKG_CONFIG_PATH="$HOME/sdl/lib/pkgconfig" make -j"$(nproc)" tcc
       - name: Package
