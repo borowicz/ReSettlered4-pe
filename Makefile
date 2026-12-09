@@ -260,15 +260,21 @@ run: all
 # Standalone host-side filesystem tests; no SDL or game installation required.
 TEST_VFS := $(BUILD)/tests/vfs_copy_up
 TEST_VFS_SYMLINK := $(BUILD)/tests/vfs_symlink
-test-vfs: $(TEST_VFS) $(TEST_VFS_SYMLINK)
+TEST_VFS_COPY_UP_FAULTS := $(BUILD)/tests/vfs_copy_up_faults
+test-vfs: $(TEST_VFS) $(TEST_VFS_SYMLINK) $(TEST_VFS_COPY_UP_FAULTS)
 	$(TEST_VFS)
 	$(TEST_VFS_SYMLINK)
+	$(TEST_VFS_COPY_UP_FAULTS)
 
 $(TEST_VFS): tests/vfs_copy_up.c runtime/vfs.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $(WARN) -o $@ $<
 
 $(TEST_VFS_SYMLINK): tests/vfs_symlink.c runtime/vfs.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(WARN) -o $@ $<
+
+$(TEST_VFS_COPY_UP_FAULTS): tests/vfs_copy_up_faults.c runtime/vfs.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $(WARN) -o $@ $<
 
@@ -315,7 +321,6 @@ $(INNO_FUZZER): $(INNO_FUZZ_SRCS) runtime/inno.h tests/inno.dict $(wildcard thir
 	@mkdir -p $(dir $@)
 	$(FUZZ_CC) $(INNO_FUZZ_FLAGS) $(INNO_FUZZ_SANITIZERS) $(INNO_FUZZ_LIMITS) \
 		-DINNO_FUZZING=1 $(SDL_CFLAGS) -Iruntime -o $@ $(INNO_FUZZ_SRCS) $(SDL_LIBS) -lm
-
 
 
 # the GPU shaders for every backend, into runtime/gpu_shaders.h (committed);
