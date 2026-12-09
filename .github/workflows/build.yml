@@ -189,6 +189,8 @@ jobs:
             mingw-w64-ucrt-x86_64-gcc
             mingw-w64-ucrt-x86_64-pkgconf
             mingw-w64-ucrt-x86_64-sdl3
+      - name: Windows VFS reparse regression tests
+        run: make test-windows-vfs
       - name: Build
         run: |
           # the checkout belongs to another user than MSYS2's git expects
