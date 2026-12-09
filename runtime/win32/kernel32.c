@@ -4,6 +4,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#define VFS_STRCASECMP _stricmp
+#else
+#include <strings.h>
+#define VFS_STRCASECMP strcasecmp
+#endif
 #include <sys/stat.h>
 #include <time.h>
 #ifdef _WIN32
@@ -1173,7 +1179,7 @@ static void k_CopyFileA(void)
     char from_absolute[600], to_absolute[600];
     bool same_path = vfs_absolute(from, from_absolute, sizeof from_absolute) &&
                      vfs_absolute(to, to_absolute, sizeof to_absolute) &&
-                     !strcasecmp(from_absolute, to_absolute);
+                     !VFS_STRCASECMP(from_absolute, to_absolute);
     FILE *in = same_path ? NULL : open_vfs_file(from, VFS_OPEN_READ, "rb");
     FILE *out = NULL;
     VfsInfo destination;
@@ -1243,7 +1249,7 @@ static bool find_fill(KObject *o, uint32_t data)
 {
     while (o->next < o->nfound) {
         const char *name = o->found[o->next++];
-        char guest[600], host[700];
+        char guest[600];
         snprintf(guest, sizeof guest, "%s%s", o->dir, name);
         VfsInfo st;
         if (!vfs_info(guest, &st))
