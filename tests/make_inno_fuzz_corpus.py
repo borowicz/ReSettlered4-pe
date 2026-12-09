@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import lzma
 import pathlib
 import struct
 import sys
@@ -26,15 +27,20 @@ def utf16_string(value: str) -> bytes:
     return struct.pack("<I", len(encoded)) + encoded
 
 
-def add_header_block(payload: bytes) -> bytes:
+def add_header_block(payload: bytes, compressed: bool = False) -> bytes:
     # Each <=4096-byte stored piece is preceded by CRC32. The 9-byte block
     # descriptor has a separate CRC over stored-size plus compression flag.
+    if compressed:
+        filters = [{"id": lzma.FILTER_LZMA1, "dict_size": 1 << 20,
+                    "lc": 3, "lp": 0, "pb": 2}]
+        stream = lzma.compress(payload, format=lzma.FORMAT_RAW, filters=filters)
+        payload = bytes([2 * 5 * 9 + 3]) + struct.pack("<I", 1 << 20) + stream
     pieces = []
     for offset in range(0, len(payload), 4096):
         piece = payload[offset:offset + 4096]
         pieces.append(struct.pack("<I", zlib.crc32(piece)) + piece)
     stored = b"".join(pieces)
-    descriptor = struct.pack("<IB", len(stored), 0)
+    descriptor = struct.pack("<IB", len(stored), int(compressed))
     return struct.pack("<I", zlib.crc32(descriptor)) + descriptor + stored
 
 
@@ -109,7 +115,7 @@ def pe_with_empty_inno_headers() -> bytes:
     return bytes(buf)
 
 
-def pe_with_minimal_gog_file() -> bytes:
+def pe_with_minimal_gog_file(compress_headers: bool = False) -> bytes:
     content = b"fuzz-seed"
     packed = zlib.compress(content)
     digest = hashlib.md5(content).hexdigest()
@@ -141,7 +147,8 @@ def pe_with_minimal_gog_file() -> bytes:
 
     version = b"Inno Setup Setup Data (5.6.2) (u)"
     buf[headers_offset:headers_offset + len(version)] = version
-    blocks = add_header_block(first_header) + add_header_block(bytes(data_entry))
+    blocks = (add_header_block(first_header, compressed=compress_headers) +
+              add_header_block(bytes(data_entry), compressed=compress_headers))
     block_start = headers_offset + 64
     buf[block_start:block_start + len(blocks)] = blocks
 
@@ -162,6 +169,7 @@ def main() -> None:
         "pe-no-resource": pe_without_resource(),
         "inno-empty-file-list": pe_with_empty_inno_headers(),
         "inno-valid-single-file": pe_with_minimal_gog_file(),
+        "inno-valid-single-file-lzma-headers": pe_with_minimal_gog_file(compress_headers=True),
     }
     for name, data in seeds.items():
         (destination / name).write_bytes(data)
