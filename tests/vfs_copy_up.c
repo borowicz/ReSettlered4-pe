@@ -91,7 +91,6 @@ int main(void)
     static const unsigned char original[] = {0, 1, 2, 0x7f, 0x80, 0xfe, 0xff};
     write_bytes(source, original, sizeof original);
 
-    char host[700];
     check(vfs_copy_up("C:\\Settlers4\\legacy.dat"),
           "copy-up an existing game file");
     expect_bytes(destination, original, sizeof original);
@@ -115,10 +114,12 @@ int main(void)
     check(access(missing, F_OK) != 0 && errno == ENOENT,
           "missing game file does not create an empty copy");
 
+    char failed_destination[512];
+    snprintf(failed_destination, sizeof failed_destination, "%s/unreadable-entry", user);
     check(mkdir(bad_source, 0700) == 0, "create directory used as invalid file source");
     check(!vfs_copy_up("C:\\Settlers4\\unreadable-entry"),
           "copy-up fails when the source cannot be read as a file");
-    check(access(destination, F_OK) != 0 && errno == ENOENT,
+    check(access(failed_destination, F_OK) != 0 && errno == ENOENT,
           "failed copy-up leaves no partial destination");
     check(directory_entries(user) == 1,
           "failed copy-up removes its temporary file");
