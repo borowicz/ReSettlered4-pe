@@ -305,7 +305,8 @@ then due `WM_TIMER`s. A window has no frame: its client area is the
 whole window. Mouse motion and buttons from SDL become `WM_MOUSEMOVE`
 and the button messages, in display mode pixels, sent as Windows does to
 the window with the capture or else the visible top-level window under
-the pointer. The game's window stays hidden until DirectDraw's exclusive
+the pointer. The queue holds one pending `WM_MOUSEMOVE` per window with
+the latest position, as Windows does. The game's window stays hidden until DirectDraw's exclusive
 fullscreen `SetDisplayMode` makes it cover the screen and shows it
 (`window_cover_screen`), as the real DirectDraw does. Keys become
 `WM_KEYDOWN`/`WM_KEYUP` (`WM_SYSKEY*` with Alt) with Windows virtual key

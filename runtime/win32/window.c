@@ -705,7 +705,15 @@ static void post_mouse(uint32_t msg)
     if (!w)
         return;
     int32_t cx = cursor_x - w->x, cy = cursor_y - w->y;
-    post_to(hwnd, msg, buttons, ((uint32_t)(uint16_t)cy << 16) | (uint16_t)cx);
+    uint32_t lp = ((uint32_t)(uint16_t)cy << 16) | (uint16_t)cx;
+    /* Windows keeps one pending WM_MOUSEMOVE with the latest position: a fast
+     * mouse must not fill the queue while the game draws without reading it. */
+    Msg *last = qlen ? &queue[(qhead + qlen - 1) % QUEUE_MAX] : NULL;
+    if (msg == 0x200 && last && last->msg == 0x200 && last->hwnd == hwnd) {
+        *last = (Msg){hwnd, msg, buttons, lp, msg_time(), cursor_x, cursor_y};
+        return;
+    }
+    post_to(hwnd, msg, buttons, lp);
 }
 
 /* video.c reports the pointer in display mode pixels, which are screen

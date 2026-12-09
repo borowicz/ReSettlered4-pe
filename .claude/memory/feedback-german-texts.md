@@ -14,4 +14,4 @@ source" rule does not apply here. The owner asked for the complete German
 texts outright (2026-12-08).
 
 **How to apply:** add `launcher_de.c` entries next to `launcher_en.c`
-ones; for a test set `launcher_language=1` in the scratch `settings.ini`.
+ones; for a test set `launcher_language=de` in the scratch `settings.ini`.

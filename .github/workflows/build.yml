@@ -192,6 +192,7 @@ jobs:
             curl git make zip zstd
             mingw-w64-ucrt-x86_64-gcc
             mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-python
             mingw-w64-ucrt-x86_64-sdl3
       - name: Build
         run: |

@@ -55,8 +55,7 @@
 ### Graphics
 - The graphics card draws the game through SDL_GPU (Direct3D 12, Vulkan
   or Metal). Without a usable card the game's own software renderer takes
-  over. A free game at 1280x1024 runs at 117 to 146 frames a second
-  ([measurements](docs/tests/performance.md)).
+  over.
 - The game's graphics panel offers every size your monitor has, as
   fullscreen, borderless window or window, and changes it during a game.
   Above 1024 lines the side panel's small map reaches down to the bottom

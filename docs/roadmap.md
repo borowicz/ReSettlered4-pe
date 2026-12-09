@@ -165,6 +165,8 @@ card is usable or `software_render` is on.
       buttons) looked at
 - [ ] Scrolling with the keyboard and the middle button
 - [ ] Maybe a language choice inside the game, as a patch
+- [ ] Raise the settler cap with an optional patch. A player reports that
+      new residences stop producing settlers late in the game.
 
 ## 10. Releases and ports
 
@@ -207,6 +209,9 @@ card is usable or `software_render` is on.
 ## 11. Multiplayer (optional, after Android)
 
 - [ ] LAN games over the game's own Winsock code
+- [ ] Reproduce and fix the reported LAN desync (unverified) against the
+      AI in GOG's Gold Edition. After 30 to 60 minutes, a desync error
+      appears and each player's game continues separately.
 - [ ] A microphone for the voice chat (reports no device today)
 
 ## Known gaps

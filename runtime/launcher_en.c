@@ -1,7 +1,7 @@
 /* English texts of the launcher window (launcher.h). */
 #include "launcher.h"
 
-const char *const launcher_en[T_COUNT] = {
+static const char *const texts[T_COUNT] = {
     [T_SUBTITLE] = "for The Settlers IV Gold Edition",
     [T_QUIT] = "Quit",
     [T_BACK] = "Back",
@@ -46,7 +46,7 @@ const char *const launcher_en[T_COUNT] = {
     [T_GAME_CRASHED] = "The game ended unexpectedly (code %d).",
     [T_SEE_LOG] = "The log has the details.",
     [T_SETTINGS_TEXT] = "Settings apply from the next start of the game.",
-    [T_SET_LANGUAGE] = "Language: English",
+    [T_SET_LANGUAGE] = "Language: %s",
     [T_SET_RENDERER] = "Drawing: %s",
     [T_RENDER_GPU] = "graphics card",
     [T_RENDER_SOFTWARE] = "software",
@@ -116,3 +116,5 @@ const char *const launcher_en[T_COUNT] = {
         "ReSettlered IV.",
     [T_PROJECT_OPEN] = "Open on GitHub",
 };
+
+const Language language_en = {"en", "English", 0, false, texts};

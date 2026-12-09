@@ -1,7 +1,7 @@
 /* German texts of the launcher window (launcher.h). */
 #include "launcher.h"
 
-const char *const launcher_de[T_COUNT] = {
+static const char *const texts[T_COUNT] = {
     [T_SUBTITLE] = "für Die Siedler IV Gold",
     [T_QUIT] = "Beenden",
     [T_BACK] = "Zurück",
@@ -48,7 +48,7 @@ const char *const launcher_de[T_COUNT] = {
     [T_GAME_CRASHED] = "Das Spiel wurde unerwartet beendet (Code %d).",
     [T_SEE_LOG] = "Genaueres steht im Log.",
     [T_SETTINGS_TEXT] = "Die Einstellungen gelten ab dem nächsten Spielstart.",
-    [T_SET_LANGUAGE] = "Sprache: Deutsch",
+    [T_SET_LANGUAGE] = "Sprache: %s",
     [T_SET_RENDERER] = "Darstellung: %s",
     [T_RENDER_GPU] = "Grafikkarte",
     [T_RENDER_SOFTWARE] = "Software",
@@ -118,3 +118,5 @@ const char *const launcher_de[T_COUNT] = {
         "Programm übersetzt.",
     [T_PROJECT_OPEN] = "Auf GitHub öffnen",
 };
+
+const Language language_de = {"de", "Deutsch", '.', true, texts};

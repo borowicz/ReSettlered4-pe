@@ -118,40 +118,67 @@ static const char *language_name(int index)
 /* The game's menu pictures (s4pics.c); without them the pages draw their own
  * look. The windows' scroll and bars are drawn (drawn.c) until the game's are known. */
 #define MAIN_BUTTONS 6
+#define MENU_PICTURES (MAIN_BUTTONS + 1) /* and the one of this project's page */
+#define PROJECT_URL "https://github.com/fthomys/ReSettlered4"
 static struct {
     bool ok;
-    SDL_Texture *main, *sub, *button[MAIN_BUTTONS][2], *bar[2], *gem[2][2], *roll, *page, *rod;
+    SDL_Texture *main, *sub, *button[MENU_PICTURES][2], *bar[2], *gem[2][2], *roll, *page, *rod;
 } pics;
 
 static void load_pictures(void);
 
-#define SET_LANGUAGE "launcher_language"   /* 1 German, 0 English, unset: the system's */
+#define SET_LANGUAGE "launcher_language"   /* a Language's code, unset: the system's */
 #define SET_LOG "log"                      /* 0 normal, 1 detailed, 2 everything: -v once or twice */
 #define SET_GAME_DIR "game_dir"
 #define SET_UPDATES "update_channel"       /* update.h: 0 off, 1 stable, 2 nightly; unset: the package's */
 /* the commit time, in minutes, of the build that started last; 0 for a build outside git */
 #define SET_LAST_BUILD "last_build"
 
-static const char *const *texts = launcher_en;
+/* in the order the language window lists them */
+static const Language *const languages[] = {&language_en, &language_de, &language_it};
+#define NLANGUAGES ((int)(sizeof languages / sizeof languages[0]))
+
+static const Language *language = &language_en;
 
 const char *tr(Text t)
 {
-    return texts[t] ? texts[t] : launcher_en[t];
+    return language->texts[t] ? language->texts[t] : language_en.texts[t];
 }
 
-static bool system_german(void)
+static const Language *language_by_code(const char *code)
+{
+    for (int i = 0; i < NLANGUAGES; i++)
+        if (!strcmp(code, languages[i]->code))
+            return languages[i];
+    return NULL;
+}
+
+/* the first of the system's preferred languages the window speaks */
+static const Language *system_language(void)
 {
     int n = 0;
+    const Language *found = NULL;
     SDL_Locale **loc = SDL_GetPreferredLocales(&n);
-    bool de = loc && n > 0 && loc[0]->language && !strcmp(loc[0]->language, "de");
+    for (int i = 0; loc && i < n && !found; i++)
+        if (loc[i]->language)
+            found = language_by_code(loc[i]->language);
     SDL_free(loc);
-    return de;
+    return found ? found : &language_en;
 }
 
 static void choose_language(void)
 {
-    int set = settings_get(SET_LANGUAGE, -1);
-    texts = (set < 0 ? system_german() : set == 1) ? launcher_de : launcher_en;
+    const char *set = settings_get_str(SET_LANGUAGE);
+    const Language *chosen = NULL;
+    if (set) {
+        chosen = language_by_code(set);
+        /* settings written before the codes: 0 English, 1 German */
+        if (!chosen && !strcmp(set, "0"))
+            chosen = &language_en;
+        if (!chosen && !strcmp(set, "1"))
+            chosen = &language_de;
+    }
+    language = chosen ? chosen : system_language();
 }
 
 static void say(const char *fmt, ...)
@@ -185,8 +212,9 @@ static void build_date(long long minutes, char *out, size_t n)
         snprintf(out, n, "?");
         return;
     }
-    if (texts == launcher_de)
-        snprintf(out, n, "%02d.%02d.%04d %02d:%02d", d.day, d.month, d.year, d.hour, d.minute);
+    char sep = language->date_separator;
+    if (sep)
+        snprintf(out, n, "%02d%c%02d%c%04d %02d:%02d", d.day, sep, d.month, sep, d.year, d.hour, d.minute);
     else
         snprintf(out, n, "%04d-%02d-%02d %02d:%02d", d.year, d.month, d.day, d.hour, d.minute);
 }
@@ -603,7 +631,7 @@ static void free_pictures(void)
         for (int k = 0; k < 2; k++)
             if (pics.gem[i][k])
                 SDL_DestroyTexture(pics.gem[i][k]);
-    for (int i = 0; i < MAIN_BUTTONS; i++)
+    for (int i = 0; i < MENU_PICTURES; i++)
         for (int k = 0; k < 2; k++)
             if (pics.button[i][k])
                 SDL_DestroyTexture(pics.button[i][k]);
@@ -655,8 +683,8 @@ static void load_game_pictures(void)
     picture_free(&main_pic);
     picture_free(&sub_pic);
     /* the main menu's buttons, each with its pressed picture after it */
-    static const int buttons[MAIN_BUTTONS] = {194, 196, 198, 200, 202, 208};
-    for (int i = 0; i < MAIN_BUTTONS; i++)
+    static const int buttons[MENU_PICTURES] = {194, 196, 198, 200, 202, 208, 204};
+    for (int i = 0; i < MENU_PICTURES; i++)
         for (int k = 0; k < 2; k++)
             ok = ok && (pics.button[i][k] = picture_texture(buttons[i] + k));
     /* the wooden bars of the game's other pages */
@@ -757,18 +785,15 @@ static void language_window(void)
     ui_dim();
     ui_block(false);
     ui_ink(true);
-    float y = scroll_title(scroll(220), tr(T_LANGUAGE_TITLE));
+    const float step = 40;
+    float h = SCROLL_ROOM + ui_line_height(FONT_PAGE) + 10 + step * NLANGUAGES + 20;
+    float y = scroll_title(scroll(h), tr(T_LANGUAGE_TITLE));
     ui_ink(false);
-    static const struct {
-        const char *name;
-        int setting;
-    } choices[] = {{"English", 0}, {"Deutsch", 1}};
-    for (size_t i = 0; i < sizeof choices / sizeof choices[0]; i++, y += 40) {
-        bool now = (texts == launcher_de) == (choices[i].setting == 1);
+    for (int i = 0; i < NLANGUAGES; i++, y += step) {
         char label[64];
-        snprintf(label, sizeof label, now ? "> %s <" : "%s", choices[i].name);
+        snprintf(label, sizeof label, languages[i] == language ? "> %s <" : "%s", languages[i]->name);
         if (ui_picture_button((UI_W - 260) / 2, y, 260, 30, pics.bar[0], pics.bar[1], label)) {
-            settings_set(SET_LANGUAGE, choices[i].setting);
+            settings_set_str(SET_LANGUAGE, languages[i]->code);
             choose_language();
             language_open = false;
         }
@@ -861,7 +886,9 @@ static void header(void)
     ui_logo(46, 22, 104);
     ui_title(160, 30, "ReSettlered IV");
     ui_text(FONT_BODY, 166, 88, UI_MUTED, tr(T_SUBTITLE));
-    if (ui_picture_button(UI_W - 46 - 200, 40, 200, 30, pics.bar[0], pics.bar[1], tr(T_SET_LANGUAGE)) && !busy())
+    char label[64];
+    snprintf(label, sizeof label, tr(T_SET_LANGUAGE), language->name);
+    if (ui_picture_button(UI_W - 46 - 200, 40, 200, 30, pics.bar[0], pics.bar[1], label) && !busy())
         language_open = true;
 }
 
@@ -1045,7 +1072,7 @@ static void page_update(void)
             snprintf(clock, sizeof clock, "%lld:%02lld", left / 60, left % 60);
             snprintf(amount + n, sizeof amount - (size_t)n, tr(T_UPDATE_RATE), rate / 1048576.0, clock);
         }
-        if (texts == launcher_de)
+        if (language->decimal_comma)
             for (char *c = amount; *c; c++)
                 *c = *c == '.' ? ',' : *c;
     }
@@ -1120,7 +1147,11 @@ static void page_main_game(bool *quit)
         else
             page = i == 1 ? PAGE_SETTINGS : i == 2 ? PAGE_PATCHES : PAGE_TOOLS;
     }
-    float sy = 135 + 35 * 5 + 12;
+    if (ui_picture_button(550, 135 + 35 * 5, 161, 30, pics.button[MAIN_BUTTONS][0], pics.button[MAIN_BUTTONS][1],
+                          "GitHub") &&
+        !b && !SDL_OpenURL(PROJECT_URL))
+        show_error(tr(T_ERROR), SDL_GetError());
+    float sy = 135 + 35 * 6 + 12;
     show_status(548, sy, 168);
     if (status[0])
         sy += ui_paragraph_height(FONT_BODY, 168, status) + 8;
@@ -1160,16 +1191,19 @@ static void page_main(bool *quit)
     }
     if (ui_button(COL_X, COL_Y + 4 * COL_STEP, COL_W, COL_H, tr(T_PROJECTS), BUTTON_BRONZE) && !b)
         projects_open = true;
-    if ((ui_button(COL_X, COL_Y + 8 * COL_STEP, COL_W, COL_H, tr(T_QUIT), BUTTON_RED) || ui_key(SDLK_ESCAPE)) && !b)
+    if (ui_button(COL_X, COL_Y + 5 * COL_STEP, COL_W, COL_H, "GitHub", BUTTON_BRONZE) && !b &&
+        !SDL_OpenURL(PROJECT_URL))
+        show_error(tr(T_ERROR), SDL_GetError());
+    if ((ui_button(COL_X, COL_Y + 9 * COL_STEP, COL_W, COL_H, tr(T_QUIT), BUTTON_RED) || ui_key(SDLK_ESCAPE)) && !b)
         *quit = true;
     char line[1400];
     snprintf(line, sizeof line, tr(T_GAME_AT), game_path);
     ui_paragraph(FONT_SMALL, 56, 460, 440, UI_MUTED, line);
-    float sy = COL_Y + 5 * COL_STEP + 10;
+    float sy = COL_Y + 6 * COL_STEP + 10;
     show_status(COL_X - 20, sy, COL_W + 40);
     if (status[0])
         sy += ui_paragraph_height(FONT_BODY, COL_W + 40, status) + 8;
-    update_offer(COL_X, sy, COL_W, COL_Y + 8 * COL_STEP - 6, false);
+    update_offer(COL_X, sy, COL_W, COL_Y + 9 * COL_STEP - 6, false);
     version_line(28, UI_H - 26);
 }
 
@@ -1258,7 +1292,8 @@ static void page_settings(void)
     /* Fit all eight rows above the status text in both layouts. */
     sub_step = 34.f;
     char label[160];
-    if (sub_button(tr(T_SET_LANGUAGE)))
+    snprintf(label, sizeof label, tr(T_SET_LANGUAGE), language->name);
+    if (sub_button(label))
         language_open = true;
     snprintf(label, sizeof label, tr(T_SET_GAME_LANGUAGE), language_name(game_language_now()));
     if (sub_button(label))

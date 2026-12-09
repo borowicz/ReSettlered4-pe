@@ -7,8 +7,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* launcher_de.c, launcher_en.c: the window's texts, UTF-8, in the language
- * of the system (German or English) or the one chosen in the window */
+/* The window's texts, UTF-8, in the language of the system or the one chosen in the
+ * window. Each launcher_<code>.c holds one language (docs/launcher.md, Languages). */
 typedef enum {
     T_SUBTITLE,
     T_QUIT,
@@ -46,7 +46,7 @@ typedef enum {
     T_GAME_CRASHED,         /* %d: the exit code */
     T_SEE_LOG,
     T_SETTINGS_TEXT,
-    T_SET_LANGUAGE,
+    T_SET_LANGUAGE,         /* %s: the language's own name */
     T_SET_RENDERER,         /* %s: T_RENDER_GPU or T_RENDER_SOFTWARE */
     T_RENDER_GPU,
     T_RENDER_SOFTWARE,
@@ -107,7 +107,15 @@ typedef enum {
     T_COUNT
 } Text;
 
-extern const char *const launcher_de[T_COUNT], *const launcher_en[T_COUNT];
+typedef struct {
+    const char *code;         /* ISO 639-1: matched against the system's locales, saved as the setting */
+    const char *name;         /* in the language itself */
+    char date_separator;      /* day, month, year with this between them; 0 for year-month-day */
+    bool decimal_comma;
+    const char *const *texts; /* T_COUNT entries; a missing one falls back to English */
+} Language;
+
+extern const Language language_en, language_de, language_it;
 
 bool launcher_is_game_folder(const char *dir);
 const char *tr(Text t);

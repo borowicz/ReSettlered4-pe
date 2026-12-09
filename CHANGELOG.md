@@ -4,6 +4,12 @@ What changed for players in each release, built from the commits between
 the release tags. The packages are on the
 [releases page](https://github.com/fthomys/ReSettlered4/releases).
 
+## v1.0.4 (2026-12-09)
+
+- The game no longer stops with "message queue full" when the mouse
+  moves a lot while the game is busy, as mice with a high polling rate
+  do on a 4K screen.
+
 ## v1.0.3 (2026-12-09)
 
 - RecompLauncher sets up the game from your GOG installation folder or

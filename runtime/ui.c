@@ -18,7 +18,7 @@
 
 extern const unsigned char font_sans_regular[], font_sans_bold[], font_cinzel[];
 
-/* Latin-1 plus the quotes, ellipsis, euro sign and bullet German and English use;
+/* Latin-1 plus the quotes, ellipsis, euro sign and bullet the window's languages use;
  * Latin Extended-A and Cyrillic for the names of the game's languages */
 static const int extras[] = {0x2018, 0x2019, 0x201a, 0x201c, 0x201d, 0x201e, 0x2026, 0x20ac, 0x2022};
 #define NEXTRA ((int)(sizeof extras / sizeof extras[0]))
