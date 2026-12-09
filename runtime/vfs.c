@@ -29,6 +29,15 @@ static char cwd[640] = GUEST_ROOT "\\Exe";
 
 const char *vfs_cwd(void) { return cwd; }
 
+bool vfs_absolute(const char *guest, char *out, size_t n)
+{
+    char rel[600];
+    if (!guest_rel(guest, rel, sizeof rel))
+        return false;
+    int len = snprintf(out, n, "%s%s%s", GUEST_ROOT, rel[0] ? "\\" : "", rel);
+    return len >= 0 && (size_t)len < n;
+}
+
 /* rel below the guest root, with '/' separators. */
 static bool guest_rel(const char *path, char *rel, size_t n)
 {
@@ -813,13 +822,18 @@ size_t vfs_find(const char *guest_pattern, char ***names, char *guest_dir,
         if (*p == '\\' || *p == '/')
             slash = p + 1;
     const char *pattern = slash;
-    int len = snprintf(guest_dir, dir_size, "%.*s",
+    char raw_dir[600];
+    int len = snprintf(raw_dir, sizeof raw_dir, "%.*s",
                        (int)(slash - guest_pattern), guest_pattern);
-    if (len < 0 || (size_t)len >= dir_size)
+    if (len < 0 || (size_t)len >= sizeof raw_dir)
         return 0;
-    const char *dir = guest_dir[0] ? guest_dir : ".";
+    const char *dir = raw_dir[0] ? raw_dir : ".";
     char rel[600], host[700];
     if (!guest_rel(dir, rel, sizeof rel))
+        return 0;
+    len = snprintf(guest_dir, dir_size, "%s%s%s\\",
+                   GUEST_ROOT, rel[0] ? "\\" : "", rel);
+    if (len < 0 || (size_t)len >= dir_size)
         return 0;
 #ifndef _WIN32
     (void)list_user_into(dir, pattern, names, &count);
