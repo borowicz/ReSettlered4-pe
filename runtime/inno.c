@@ -628,50 +628,106 @@ static bool read_headers(Setup *s, Unpack *u)
     return true;
 }
 
+static bool parse_decimal(const char *text, uint64_t max, uint64_t *value)
+{
+    if (!text || !*text || !value)
+        return false;
+    uint64_t result = 0;
+    for (const unsigned char *p = (const unsigned char *)text; *p; p++) {
+        if (*p < '0' || *p > '9')
+            return false;
+        uint64_t digit = (uint64_t)(*p - '0');
+        if (result > (max - digit) / 10u)
+            return false;
+        result = result * 10u + digit;
+    }
+    *value = result;
+    return true;
+}
+
+static bool parse_md5(const char *text, char out[33])
+{
+    if (!text || strlen(text) != 32)
+        return false;
+    for (size_t i = 0; i < 32; i++) {
+        unsigned char c = (unsigned char)text[i];
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') ||
+              (c >= 'A' && c <= 'F')))
+            return false;
+        out[i] = (char)(c >= 'A' && c <= 'F' ? c + ('a' - 'A') : c);
+    }
+    out[32] = 0;
+    return true;
+}
+
 /* GOG's game files and their parts from the script calls, in the file list's order */
 static bool find_game_files(Setup *s, Unpack *u)
 {
-    u->parts = calloc(u->nfiles + 1u, sizeof *u->parts);
-    u->game = calloc(u->nfiles + 1u, sizeof *u->game);
+    u->parts = calloc((size_t)u->nfiles + 1u, sizeof *u->parts);
+    u->game = calloc((size_t)u->nfiles + 1u, sizeof *u->game);
     if (!u->parts || !u->game)
         return fail(s, "out of memory");
+
     char a[4][ARG_LEN];
     GameFile *cur = NULL;
     for (uint32_t i = 0; i < u->nfiles; i++) {
         FileEntry *f = &u->files[i];
-        int n;
-        if ((n = call_args(f->before, "before_install", a, 4))) {
+        int n = call_args(f->before, "before_install", a, 4);
+        if (n) {
+            uint64_t part_count;
+            char md5[33];
             if (cur && cur->have != cur->nparts)
-                return fail(s, "%s has %d of its %d parts in the installer", cur->path, cur->have, cur->nparts);
+                return fail(s, "%s has %d of its %d parts in the installer",
+                            cur->path, cur->have, cur->nparts);
+            if (n < 3 || u->ngame >= (int)u->nfiles ||
+                !parse_md5(a[0], md5) ||
+                !parse_decimal(a[2], u->nfiles - u->nparts, &part_count) ||
+                !part_count || !safe_path(a[1]))
+                return fail(s, "unexpected GOG file entry in the installer: %s", f->before);
+
             cur = &u->game[u->ngame++];
-            snprintf(cur->path, sizeof cur->path, "%s", a[1]);
-            snprintf(cur->md5, sizeof cur->md5, "%s", a[0]);
-            cur->nparts = n >= 3 ? atoi(a[2]) : 0;
+            size_t path_len = strlen(a[1]);
+            if (path_len >= sizeof cur->path)
+                return fail(s, "a game path in the installer is too long");
+            memcpy(cur->path, a[1], path_len + 1);
+            memcpy(cur->md5, md5, sizeof cur->md5);
+            cur->nparts = (int)part_count;
             cur->first = u->nparts;
             cur->english = for_english(f->check);
-            if (n < 3 || strlen(a[0]) != 32 || cur->nparts < 1 || !safe_path(cur->path))
-                return fail(s, "unexpected GOG file entry in the installer: %s", f->before);
         } else if (call_args(f->before, "before_install_dependency", a, 4)) {
             cur = NULL;         /* a redistributable (DirectX and the like), not the game */
         }
-        if ((n = call_args(f->after, "after_install", a, 4))) {
-            if (!cur || cur->have == cur->nparts || n < 3 || strlen(a[0]) != 32 || f->location >= u->ndata)
+
+        n = call_args(f->after, "after_install", a, 4);
+        if (n) {
+            char md5[33];
+            uint64_t packed, unpacked;
+            if (!cur || cur->have == cur->nparts || n < 3 ||
+                !parse_md5(a[0], md5) ||
+                !parse_decimal(a[1], MAX_PART, &packed) || !packed ||
+                !parse_decimal(a[2], MAX_PART, &unpacked) || !unpacked ||
+                f->location >= u->ndata || u->nparts >= (int)u->nfiles)
                 return fail(s, "unexpected GOG file part in the installer: %s", f->after);
+
             Part *p = &u->parts[u->nparts++];
             p->location = f->location;
-            p->packed = strtoull(a[1], NULL, 10);
-            p->size = strtoull(a[2], NULL, 10);
-            snprintf(p->md5, sizeof p->md5, "%s", a[0]);
+            p->packed = packed;
+            p->size = unpacked;
+            memcpy(p->md5, md5, sizeof p->md5);
             cur->have++;
         }
     }
+
     if (cur && cur->have != cur->nparts)
-        return fail(s, "%s has %d of its %d parts in the installer", cur->path, cur->have, cur->nparts);
+        return fail(s, "%s has %d of its %d parts in the installer",
+                    cur->path, cur->have, cur->nparts);
     if (!u->ngame)
         return fail(s, "the installer names no game files the way GOG's installers do");
+
     for (int i = 0; i < u->ngame; i++)
         for (int j = 0; j < i; j++)
-            if (u->game[i].english && u->game[j].english && !SDL_strcasecmp(u->game[i].path, u->game[j].path))
+            if (u->game[i].english && u->game[j].english &&
+                !SDL_strcasecmp(u->game[i].path, u->game[j].path))
                 return fail(s, "the installer has %s twice", u->game[i].path);
     return true;
 }
@@ -693,7 +749,11 @@ static bool read_part(Setup *s, Unpack *u, const GameFile *g, const Part *p)
         return false;
     if (memcmp(magic, "zlb\x1a", 4))
         return fail(s, "the installer's data for %s does not start where its list says", g->path);
-    if (!read_at(s, d->chunk + 4u + d->offset, u->packed, (size_t)p->packed))
+    if (d->chunk > UINT64_MAX - 4u ||
+        d->offset > UINT64_MAX - (d->chunk + 4u))
+        return fail(s, "the data offset of %s overflows", g->path);
+    uint64_t packed_offset = d->chunk + 4u + d->offset;
+    if (!read_at(s, packed_offset, u->packed, (size_t)p->packed))
         return false;
     unsigned int len = (unsigned int)p->size;
     if (tinf_zlib_uncompress(u->part, &len, u->packed, (unsigned int)p->packed) != TINF_OK || len != p->size)
