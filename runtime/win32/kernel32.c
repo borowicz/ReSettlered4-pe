@@ -545,7 +545,6 @@ typedef struct {
     int type;
     char *name;
     FILE *f;                    /* H_FILE, H_MAPPING (its own stream) */
-    char *host;                 /* H_FILE: host path */
     uint32_t size;              /* H_MAPPING */
     int thread;                 /* H_THREAD: index in thread.c */
     bool manual, signaled;      /* H_EVENT */
@@ -822,7 +821,6 @@ static void k_CloseHandle(void)
     if (o->f)
         fclose(o->f);
     free(o->name);
-    free(o->host);
     memset(o, 0, sizeof *o);
     RET_STD(1, 1);
 }
