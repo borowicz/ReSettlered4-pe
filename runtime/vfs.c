@@ -1049,6 +1049,8 @@ static SRWLOCK win_dir_cache_lock = SRWLOCK_INIT;
 
 static HANDLE win_open_directory_component(HANDLE parent, const WCHAR *name,
                                            DWORD volume);
+static HANDLE win_create_directory_component(HANDLE parent, const WCHAR *name,
+                                              DWORD volume);
 
 static HANDLE win_open_user_root(DWORD *volume)
 {
