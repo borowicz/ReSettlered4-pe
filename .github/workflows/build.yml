@@ -8,7 +8,7 @@ name: Build
 
 on: {}
 # GitHub Actions intentionally disabled for this fork.
-# Run validation locally with the documented Makefile targets.
+# Retain the build/test definition for possible manual local validation.
 
 concurrency:
   group: build-${{ github.ref }}
