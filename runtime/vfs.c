@@ -1976,13 +1976,17 @@ size_t vfs_find(const char *guest_pattern, char ***names, char *guest_dir,
                    GUEST_ROOT, rel[0] ? "\\" : "", rel);
     if (len < 0 || (size_t)len >= dir_size)
         return 0;
+    bool allow_game_layer = true;
+    if (opt.user_dir && opt.user_dir[0]) {
 #ifndef _WIN32
-    (void)list_user_into(dir, pattern, names, &count);
+        if (!list_user_into(dir, pattern, names, &count))
+            allow_game_layer = errno == ENOENT;
 #else
-    if (opt.user_dir)
-        (void)win_list_user_into(dir, pattern, names, &count);
+        if (!win_list_user_into(dir, pattern, names, &count))
+            allow_game_layer = errno == ENOENT;
 #endif
-    if (match_path(opt.game_dir, rel, host, sizeof host))
+    }
+    if (allow_game_layer && match_path(opt.game_dir, rel, host, sizeof host))
         list_into(host, pattern, names, &count);
     return count;
 }
