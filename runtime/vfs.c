@@ -298,17 +298,43 @@ static int open_user_directory(const char *guest)
         errno = EINVAL;
         return -1;
     }
+
+    int root = open(opt.user_dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (root < 0)
+        return -1;
+    struct stat root_st;
+    if (fstat(root, &root_st)) {
+        int saved = errno;
+        close(root);
+        errno = saved;
+        return -1;
+    }
     if (!rel[0])
-        return open(opt.user_dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        return root;
 
     char leaf[600];
     int parent = open_user_parent(guest, false, leaf, sizeof leaf);
-    if (parent < 0)
+    if (parent < 0) {
+        int saved = errno;
+        close(root);
+        errno = saved;
         return -1;
+    }
     int dirfd = openat(parent, leaf,
                        O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
     int saved = errno;
     close(parent);
+    if (dirfd >= 0) {
+        struct stat dir_st;
+        if (fstat(dirfd, &dir_st) || dir_st.st_dev != root_st.st_dev) {
+            saved = errno ? errno : EXDEV;
+            close(dirfd);
+            dirfd = -1;
+            if (!saved)
+                saved = EXDEV;
+        }
+    }
+    close(root);
     errno = saved;
     return dirfd;
 }
@@ -501,9 +527,10 @@ bool vfs_mkdir(const char *guest)
 
     bool ok = !mkdirat(parent, leaf, 0755);
     if (!ok && errno == EEXIST) {
-        struct stat st;
-        ok = !fstatat(parent, leaf, &st, AT_SYMLINK_NOFOLLOW) &&
-             S_ISDIR(st.st_mode);
+        struct stat st, parent_st;
+        ok = !fstat(parent, &parent_st) &&
+             !fstatat(parent, leaf, &st, AT_SYMLINK_NOFOLLOW) &&
+             st.st_dev == parent_st.st_dev && S_ISDIR(st.st_mode);
     }
     close(parent);
     return ok;
@@ -630,10 +657,23 @@ bool vfs_copy_up(const char *guest)
             }
         } else if (errno == EEXIST) {
             struct stat existing, parent_st;
-            ok = !fstat(parent, &parent_st) &&
-                 !fstatat(parent, leaf, &existing, AT_SYMLINK_NOFOLLOW) &&
-                 existing.st_dev == parent_st.st_dev &&
-                 S_ISREG(existing.st_mode) && existing.st_nlink == 1;
+            int error = 0;
+            if (fstat(parent, &parent_st))
+                error = errno;
+            else if (fstatat(parent, leaf, &existing, AT_SYMLINK_NOFOLLOW))
+                error = errno;
+            else if (existing.st_dev != parent_st.st_dev)
+                error = EXDEV;
+            else if (S_ISLNK(existing.st_mode))
+                error = ELOOP;
+            else if (!S_ISREG(existing.st_mode))
+                error = EACCES;
+            else if (existing.st_nlink != 1)
+                error = EMLINK;
+            if (error) {
+                errno = error;
+                ok = false;
+            }
         } else {
             ok = false;
         }
