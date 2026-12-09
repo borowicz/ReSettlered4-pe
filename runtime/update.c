@@ -68,30 +68,11 @@ static void fail(const char *fmt, const char *arg)
     SDL_SetAtomicInt(&state, UPD_FAILED);
 }
 
-static int hex_value(unsigned char c)
-{
-    if (c >= '0' && c <= '9')
-        return c - '0';
-    if (c >= 'a' && c <= 'f')
-        return c - 'a' + 10;
-    if (c >= 'A' && c <= 'F')
-        return c - 'A' + 10;
-    return -1;
-}
-
 static bool parse_asset_digest(const Json *value, char out[65])
 {
-    if (!value || value->type != J_STR || strlen(value->str) != 71 ||
-        memcmp(value->str, "sha256:", 7))
-        return false;
-    for (size_t i = 0; i < 64; i++) {
-        unsigned char c = (unsigned char)value->str[i + 7];
-        if (hex_value(c) < 0)
-            return false;
-        out[i] = (char)(c >= 'A' && c <= 'F' ? c + ('a' - 'A') : c);
-    }
-    out[64] = 0;
-    return true;
+    return value && value->type == J_STR && strlen(value->str) == 71 &&
+           !memcmp(value->str, "sha256:", 7) &&
+           sha256_parse_hex(value->str + 7, out);
 }
 
 static bool official_asset_url(const char *value)
