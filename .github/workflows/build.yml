@@ -26,6 +26,8 @@ env:
   # SDL3 built from source on Linux and macOS, so the packages run on older
   # systems than the runners' own
   SDL_VERSION: 3.4.22
+  SDL_SHA256: 60311d7eb782ba4db8dcf29c01c25e04071973a464a31dd96016dcdbe3ec9427
+  APPIMAGETOOL_VERSION: 1.9.1
 
 jobs:
   version:
@@ -50,8 +52,10 @@ jobs:
         include:
           - arch: x86_64
             runner: ubuntu-22.04
+            appimagetool_sha256: ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
           - arch: aarch64
             runner: ubuntu-22.04-arm
+            appimagetool_sha256: f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -78,6 +82,7 @@ jobs:
         run: |
           curl -fsSL -o sdl.tar.gz \
             "https://github.com/libsdl-org/SDL/releases/download/release-$SDL_VERSION/SDL3-$SDL_VERSION.tar.gz"
+          printf '%s  sdl.tar.gz\n' "$SDL_SHA256" | sha256sum --check --status
           tar xf sdl.tar.gz
           cmake -S "SDL3-$SDL_VERSION" -B sdl-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_INSTALL_PREFIX="$HOME/sdl" -DCMAKE_INSTALL_LIBDIR=lib \
@@ -91,7 +96,8 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           curl -fsSL -o appimagetool \
-            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-${{ matrix.arch }}.AppImage
+            "https://github.com/AppImage/appimagetool/releases/download/$APPIMAGETOOL_VERSION/appimagetool-${{ matrix.arch }}.AppImage"
+          printf '%s  appimagetool\n' "${{ matrix.appimagetool_sha256 }}" | sha256sum --check --status
           chmod +x appimagetool
           GCC=gcc-11 LD_LIBRARY_PATH="$HOME/sdl/lib" APPIMAGETOOL="$PWD/appimagetool" \
             tools/package.sh "$VERSION" dist
@@ -135,6 +141,7 @@ jobs:
         run: |
           curl -fsSL -o sdl.tar.gz \
             "https://github.com/libsdl-org/SDL/releases/download/release-$SDL_VERSION/SDL3-$SDL_VERSION.tar.gz"
+          printf '%s  sdl.tar.gz\n' "$SDL_SHA256" | shasum -a 256 --check --status
           tar xf sdl.tar.gz
           cmake -S "SDL3-$SDL_VERSION" -B sdl-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_INSTALL_PREFIX="$HOME/sdl" -DCMAKE_INSTALL_LIBDIR=lib \
