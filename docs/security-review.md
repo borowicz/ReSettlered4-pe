@@ -2,7 +2,7 @@
 
 ## Remediation progress
 
-- **F-01 (updater integrity):** SHA-256 verification against GitHub release asset metadata is proposed in PR #7; an independently signed manifest remains open.
+- **F-01 (updater integrity):** SHA-256 verification against GitHub release asset metadata merged in PR #7; an independently signed manifest remains open.
 - **F-02 (Discord Rich Presence):** default OFF with explicit opt-in merged in PR #5.
 - **F-03 (macOS code signing):** Developer ID signing and notarization remain open.
 - **F-04 (VFS confinement):** POSIX user-data operations merged in PR #4; Windows reparse-point/junction handling remains open.
@@ -55,7 +55,7 @@ The highest-priority remaining concerns are:
 **Severity:** High  
 **Status:** Partially remediated in PR #7; independently signed publisher metadata remains open.
 
-`runtime/update.c` now requires exactly one platform-matching release asset, validates its HTTPS URL, numeric size and GitHub `digest` field, then streams the downloaded file through SHA-256 before installation. It rejects missing/malformed digests, duplicate platform assets, size mismatches and byte-level digest mismatches. The shared `common/sha256.c` implementation now exposes incremental and file-hashing APIs with known-vector regression tests.
+`runtime/update.c` (merged in PR #7) requires exactly one platform-matching release asset, validates its HTTPS URL, numeric size and GitHub `digest` field, then streams the downloaded file through SHA-256 before installation. It rejects missing/malformed digests, duplicate platform assets, size mismatches and byte-level digest mismatches. The shared `common/sha256.c` implementation now exposes incremental and file-hashing APIs with known-vector regression tests.
 
 The digest is still obtained from the same GitHub release API as the asset. This detects download corruption, asset mix-ups and metadata/asset inconsistencies, but it does **not** independently authenticate the publisher if the upstream repository, release account or API metadata is compromised. HTTPS protects the transport; it is not a publisher signature.
 
@@ -176,15 +176,15 @@ The link check and later filesystem operation are separate path-based operations
 ### F-09 — VFS copy-up ignores partial I/O failures
 
 **Severity:** Medium (data integrity)  
-**Status:** Core fix merged in PR #2; fault-injection coverage remains open.
+**Status:** Core fix merged in PR #2; POSIX fault-injection coverage added in PR #8, execution pending.
 
 `vfs_copy_up()` now writes to an exclusively created temporary file beside the destination, checks every read/write and stream error, checks flush/close results, and publishes only after a complete copy. Failed copies remove the temporary file and do not truncate an existing user-layer file. A later descriptor-relative POSIX implementation uses `openat`/no-follow operations and no-replace publication.
 
-Regression cases cover binary copy, preservation of an existing override, missing source behavior and failed-copy cleanup. Disk-full and deterministic short-write fault injection have not yet been added, and the repository has not exposed a completed CI run.
+Regression cases cover binary copy, preservation of an existing override, missing source behavior and failed-copy cleanup. PR #8 adds a separate POSIX harness that injects short writes, `ENOSPC`, read errors, `fsync` failure and delayed output `close` failure. The harness is wired into `make test`; it has not been executed in this environment, and the repository still exposes no CI run.
 
 **Remaining remediation**
-- Add injectable I/O wrappers or a test filesystem that deterministically simulates short writes, disk-full, read errors and close failures.
-- Verify cleanup and preservation of the last known-good file under each injected failure.
+- Run the new fault-injection target on Linux and macOS and capture the results.
+- Keep Windows copy-up/reparse-point handling as a separate platform-specific remediation.
 
 ## Supply-chain and platform notes
 
@@ -201,7 +201,7 @@ Regression cases cover binary copy, preservation of an existing override, missin
 - [x] Harden JSON grammar, bounds and Unicode validation; add parser regression tests (PR #3).
 - [ ] Run parser tests with ASan/UBSan and fuzz PE/Inno/LZMA parsing with sanitizers.
 - [x] Add checked, temporary-file VFS copy-up and regression cases (PR #2).
-- [ ] Add deterministic disk-full, short-write and close-failure injection for copy-up.
+- [x] Add deterministic short-write, disk-full, read, fsync and close-failure injection for POSIX copy-up (PR #8; execution pending).
 - [x] Compare downloaded update SHA-256 with GitHub release asset digest before install (PR #7).
 - [ ] Publish and verify an independently signed update manifest (Ed25519).
 - [ ] Add Developer ID signing, Hardened Runtime and notarization for macOS releases.

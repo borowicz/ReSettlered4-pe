@@ -260,15 +260,21 @@ run: all
 # Standalone host-side filesystem tests; no SDL or game installation required.
 TEST_VFS := $(BUILD)/tests/vfs_copy_up
 TEST_VFS_SYMLINK := $(BUILD)/tests/vfs_symlink
-test-vfs: $(TEST_VFS) $(TEST_VFS_SYMLINK)
+TEST_VFS_COPY_UP_FAULTS := $(BUILD)/tests/vfs_copy_up_faults
+test-vfs: $(TEST_VFS) $(TEST_VFS_SYMLINK) $(TEST_VFS_COPY_UP_FAULTS)
 	$(TEST_VFS)
 	$(TEST_VFS_SYMLINK)
+	$(TEST_VFS_COPY_UP_FAULTS)
 
 $(TEST_VFS): tests/vfs_copy_up.c runtime/vfs.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $(WARN) -o $@ $<
 
 $(TEST_VFS_SYMLINK): tests/vfs_symlink.c runtime/vfs.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(WARN) -o $@ $<
+
+$(TEST_VFS_COPY_UP_FAULTS): tests/vfs_copy_up_faults.c runtime/vfs.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $(WARN) -o $@ $<
 
