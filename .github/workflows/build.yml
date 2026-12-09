@@ -9,7 +9,6 @@ name: Build
 on: {}
 # GitHub Actions intentionally disabled for this fork.
 # Retain the build/test definition for possible manual local validation.
-
 concurrency:
   group: build-${{ github.ref }}
   cancel-in-progress: true
@@ -194,6 +193,8 @@ jobs:
           # the checkout belongs to another user than MSYS2's git expects
           git config --global --add safe.directory "$(pwd)"
           make -j"$(nproc)" tcc
+      - name: Windows VFS reparse regression tests
+        run: make test-windows-vfs
       - name: Package
         run: tools/package.sh "${{ needs.version.outputs.version }}" dist
       - name: Installer

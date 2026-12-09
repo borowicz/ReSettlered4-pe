@@ -278,6 +278,22 @@ $(TEST_VFS_COPY_UP_FAULTS): tests/vfs_copy_up_faults.c runtime/vfs.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $(WARN) -o $@ $<
 
+# Windows-only handle-relative VFS tests: no game or SDL dependency.
+.PHONY: test-windows-vfs
+ifeq ($(WINDOWS),1)
+TEST_VFS_WINDOWS := $(BUILD)/tests/vfs_windows_reparse$(EXE)
+test-windows-vfs: $(TEST_VFS_WINDOWS)
+	$(TEST_VFS_WINDOWS)
+
+$(TEST_VFS_WINDOWS): tests/vfs_windows_reparse.c runtime/vfs.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(WARN) -o $@ $<
+else
+test-windows-vfs:
+	@echo "test-windows-vfs requires a MinGW-w64 compiler" >&2
+	@exit 1
+endif
+
 # Strict JSON parser regression tests; independent of the runtime and SDL.
 TEST_JSON := $(BUILD)/tests/json_parser
 test: test-vfs test-json test-sha256

@@ -2,9 +2,9 @@
 
 ## Scope and current gap
 
-The POSIX user-data VFS resolves each path component relative to a pinned directory descriptor and rejects symlinks. The current _WIN32 implementation still constructs host path strings and uses CRT/path-based operations such as _open, stat, mkdir, remove, fopen and rename. A junction, symbolic link or other reparse point inside the writable user-data tree can redirect those operations outside the configured tree. A path check followed by another pathname operation would also leave a time-of-check/time-of-use race.
+The POSIX user-data VFS resolves each path component relative to a pinned directory descriptor and rejects symlinks. Before PR #11, the _WIN32 implementation constructed host path strings and used CRT/path-based operations such as _open, stat, mkdir, remove, fopen and rename. A junction, symbolic link or other reparse point inside the writable user-data tree could redirect those operations outside the configured tree. PR #11 replaces that user-data path with handle-relative traversal; Windows CI validation remains pending.
 
-This page defines the design and acceptance criteria for the Windows remediation. It is not evidence that the problem is fixed.
+This page documents the Windows implementation proposed in PR #11 and its acceptance criteria. The changes are not considered validated until the Windows-specific test target passes in GitHub Actions and the supported Windows build succeeds.
 
 ## Required security model
 
@@ -57,6 +57,24 @@ Keep the public API in runtime/rt.h unchanged.
 
 The immutable game directory can remain path-based only as a separate, explicit host-trust boundary. No guest-controlled write may be routed to it.
 
+## Implementation status (PR #11)
+
+The proposed Windows implementation resolves NtCreateFile through a thread-safe Windows INIT_ONCE callback before use, avoiding a first-call data race when guest threads enter the VFS concurrently. The standalone regression target starts concurrent initializers before filesystem operations. It replaces the _WIN32 path-based user-data operations with NtCreateFile opens relative to validated directory handles. It rejects reparse points, cross-volume descendants, non-regular file leaves and files with multiple hard links. Reads and metadata fall back to the immutable game layer only on a genuine ENOENT; a rejected reparse point does not trigger a fallback.
+
+Guest path strings use the runtime's emulated ANSI code page 1252, not UTF-8: the emulated GetACP returns 1252 and the current MultiByteToWideChar implementation maps each input byte directly to the same Unicode code point. The Windows VFS therefore converts guest path bytes one-to-one to UTF-16 and returns representable directory-entry names in the same byte encoding. The host-configured opt.user_dir path remains UTF-8 and is converted separately. Names containing Unicode characters outside the guest's one-byte path repertoire are omitted from user-layer enumeration rather than returned as invalid guest paths.
+
+A process-lifetime directory-handle cache retains the configured root and every opened descendant directory. Those handles are opened with FILE_SHARE_READ only, without FILE_SHARE_WRITE or FILE_SHARE_DELETE. This prevents another process from changing a cached directory into a reparse point or renaming it while the VFS continues to use its file descriptors. The cache is bounded at 1,024 directory handles; when full, new directory paths fail closed with EMFILE. Handles are released automatically by process termination. The test-only shutdown entry point is compiled only with S4R_VFS_TESTING.
+
+The Windows-only target make test-windows-vfs covers:
+- A reparse point at the configured root.
+- A file symbolic link and a directory symbolic link (explicitly reported as SKIP when Windows policy does not allow creating them).
+- NTFS junction traversal, which is mandatory and is not skipped.
+- Hard links to files outside the user-data root.
+- Normal nested writes, copy-up, delete and directory enumeration, including a non-ASCII code-page 1252 filename.
+- Attempts to set a junction on or rename a cached directory, followed by a successful move after the test cache is shut down.
+
+The Windows Actions job runs this target before its normal build. This branch has not been compiled or executed on Windows in the current authoring environment. PR #11 must remain unvalidated until Actions reports a passing Windows test and build result; static source review is not a substitute.
+
 ## Windows regression matrix
 
 Add a standalone Windows-only test target and run it in the existing Windows GitHub Actions job. It must not require a game installation or SDL runtime.
@@ -79,6 +97,7 @@ Where symbolic-link creation is unavailable due to runner policy, the test shoul
 - The _WIN32 VFS path no longer uses pathname-based operations for writable user data.
 - No security decision depends on GetFileAttributesW(path) followed by a second pathname operation.
 - Every successful child open is relative to an already validated directory handle.
-- Tests cover file symlinks, directory symlinks, junctions, hard links, root reparse points, copy-up failure cleanup and concurrent replacement.
-- The Windows test target runs in CI. Static review or compile-only evidence is not sufficient to mark F-04 remediated.
+- Tests cover file symlinks, directory symlinks, junctions, hard links, root reparse points, normal writes, copy-up, delete and enumeration, plus attempts to turn a cached directory into a reparse point or rename it.
+- Copy-up failure injection and concurrent child-replacement stress remain open validation work.
+- The Windows test target and normal Windows build both pass in CI. Static review or compile-only evidence is not sufficient to mark F-04 remediated.
 - No production fallback to the legacy path implementation remains when a secure open fails.
