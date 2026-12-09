@@ -1042,9 +1042,22 @@ static HANDLE win_open_user_root(DWORD *volume)
         return INVALID_HANDLE_VALUE;
     }
 
+    AcquireSRWLockExclusive(&win_dir_cache_lock);
+    for (size_t i = 0; i < win_dir_cache_count; i++) {
+        if (!win_dir_cache[i].guest_path[0]) {
+            if (volume)
+                *volume = win_dir_cache[i].volume;
+            HANDLE root = win_dir_cache[i].handle;
+            ReleaseSRWLockExclusive(&win_dir_cache_lock);
+            return root;
+        }
+    }
+
     WCHAR name[32760];
-    if (!win_nt_root_name(opt.user_dir, name, sizeof name / sizeof *name))
+    if (!win_nt_root_name(opt.user_dir, name, sizeof name / sizeof *name)) {
+        ReleaseSRWLockExclusive(&win_dir_cache_lock);
         return INVALID_HANDLE_VALUE;
+    }
 
     HANDLE root = win_nt_create(
         NULL, name,
@@ -1052,27 +1065,85 @@ static HANDLE win_open_user_root(DWORD *volume)
             FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY,
         FILE_OPEN, FILE_OPEN_REPARSE_POINT, FILE_ATTRIBUTE_NORMAL,
         FILE_SHARE_READ | FILE_SHARE_WRITE);
-    if (root == INVALID_HANDLE_VALUE)
+    if (root == INVALID_HANDLE_VALUE) {
+        ReleaseSRWLockExclusive(&win_dir_cache_lock);
         return root;
+    }
 
     BY_HANDLE_FILE_INFORMATION info;
     if (!win_handle_info(root, &info)) {
         CloseHandle(root);
+        ReleaseSRWLockExclusive(&win_dir_cache_lock);
         return INVALID_HANDLE_VALUE;
     }
     if (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) {
         CloseHandle(root);
+        ReleaseSRWLockExclusive(&win_dir_cache_lock);
         errno = ELOOP;
         return INVALID_HANDLE_VALUE;
     }
     if (!(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
         CloseHandle(root);
+        ReleaseSRWLockExclusive(&win_dir_cache_lock);
         errno = ENOTDIR;
         return INVALID_HANDLE_VALUE;
     }
+    if (win_dir_cache_count == VFS_WIN_DIR_CACHE_MAX) {
+        CloseHandle(root);
+        ReleaseSRWLockExclusive(&win_dir_cache_lock);
+        errno = EMFILE;
+        return INVALID_HANDLE_VALUE;
+    }
+
+    WinDirCacheEntry *entry = &win_dir_cache[win_dir_cache_count++];
+    entry->guest_path[0] = 0;
+    entry->handle = root;
+    entry->volume = info.dwVolumeSerialNumber;
     if (volume)
-        *volume = info.dwVolumeSerialNumber;
+        *volume = entry->volume;
+    ReleaseSRWLockExclusive(&win_dir_cache_lock);
     return root;
+}
+
+/* Directory handles stay open for the process lifetime. Their share mode
+ * excludes DELETE, preventing an ancestor from being moved after a file
+ * descriptor has been returned to the caller. */
+static HANDLE win_cache_directory(HANDLE parent, const WCHAR *name,
+                                  const char *guest_path, bool create,
+                                  DWORD volume)
+{
+    AcquireSRWLockExclusive(&win_dir_cache_lock);
+    for (size_t i = 0; i < win_dir_cache_count; i++) {
+        if (!_stricmp(win_dir_cache[i].guest_path, guest_path)) {
+            HANDLE cached = win_dir_cache[i].handle;
+            ReleaseSRWLockExclusive(&win_dir_cache_lock);
+            return cached;
+        }
+    }
+
+    HANDLE directory = win_open_directory_component(parent, name, volume);
+    if (directory == INVALID_HANDLE_VALUE && create && errno == ENOENT) {
+        directory = win_create_directory_component(parent, name, volume);
+        if (directory == INVALID_HANDLE_VALUE && errno == EEXIST)
+            directory = win_open_directory_component(parent, name, volume);
+    }
+    if (directory == INVALID_HANDLE_VALUE) {
+        ReleaseSRWLockExclusive(&win_dir_cache_lock);
+        return INVALID_HANDLE_VALUE;
+    }
+    if (win_dir_cache_count == VFS_WIN_DIR_CACHE_MAX) {
+        CloseHandle(directory);
+        ReleaseSRWLockExclusive(&win_dir_cache_lock);
+        errno = EMFILE;
+        return INVALID_HANDLE_VALUE;
+    }
+
+    WinDirCacheEntry *entry = &win_dir_cache[win_dir_cache_count++];
+    snprintf(entry->guest_path, sizeof entry->guest_path, "%s", guest_path);
+    entry->handle = directory;
+    entry->volume = volume;
+    ReleaseSRWLockExclusive(&win_dir_cache_lock);
+    return directory;
 }
 
 static bool win_component_wide(const char *component, WCHAR *wide, size_t capacity)
@@ -1132,11 +1203,24 @@ static HANDLE win_create_directory_component(HANDLE parent, const WCHAR *name,
 /* Keep every directory handle in the chain open until the operation ends.
  * Omitting FILE_SHARE_DELETE on these handles prevents ancestors from being
  * renamed or replaced while a descendant handle is in use. */
+#define VFS_WIN_DIR_CACHE_MAX 1024
+
+typedef struct {
+    char guest_path[600];
+    HANDLE handle;
+    DWORD volume;
+} WinDirCacheEntry;
+
+static WinDirCacheEntry win_dir_cache[VFS_WIN_DIR_CACHE_MAX];
+static size_t win_dir_cache_count;
+static SRWLOCK win_dir_cache_lock = SRWLOCK_INIT;
+
 typedef struct {
     HANDLE handles[66];
     size_t count;
     DWORD volume;
     char leaf[600];
+    char full_path[600];
 } WinUserParent;
 
 static HANDLE win_parent_current(const WinUserParent *parent)
@@ -1146,11 +1230,8 @@ static HANDLE win_parent_current(const WinUserParent *parent)
 
 static void win_parent_close(WinUserParent *parent)
 {
-    while (parent->count) {
-        HANDLE handle = parent->handles[--parent->count];
-        if (handle != INVALID_HANDLE_VALUE)
-            CloseHandle(handle);
-    }
+    /* Handles are process-lifetime cache entries and must not be closed here. */
+    parent->count = 0;
 }
 
 static bool win_open_user_parent(const char *guest, bool create_dirs,
@@ -1167,6 +1248,7 @@ static bool win_open_user_parent(const char *guest, bool create_dirs,
     if (root == INVALID_HANDLE_VALUE)
         return false;
     parent->handles[parent->count++] = root;
+    snprintf(parent->full_path, sizeof parent->full_path, "%s", rel);
 
     if (!rel[0])
         return true;
@@ -1178,41 +1260,37 @@ static bool win_open_user_parent(const char *guest, bool create_dirs,
         leaf_name = last + 1;
     }
     if (!leaf_name[0] || strlen(leaf_name) >= sizeof parent->leaf) {
-        win_parent_close(parent);
         errno = ENAMETOOLONG;
         return false;
     }
     snprintf(parent->leaf, sizeof parent->leaf, "%s", leaf_name);
 
     if (last) {
+        char prefix[600] = "";
         char *save = NULL;
         for (char *part = strtok_r(rel, "/", &save); part;
              part = strtok_r(NULL, "/", &save)) {
             if (parent->count >= sizeof parent->handles / sizeof *parent->handles) {
-                win_parent_close(parent);
+                errno = ENAMETOOLONG;
+                return false;
+            }
+
+            size_t used = strlen(prefix);
+            int len = snprintf(prefix + used, sizeof prefix - used, "%s%s",
+                               used ? "/" : "", part);
+            if (len < 0 || (size_t)len >= sizeof prefix - used) {
                 errno = ENAMETOOLONG;
                 return false;
             }
 
             WCHAR name[600];
-            if (!win_component_wide(part, name, sizeof name / sizeof *name)) {
-                win_parent_close(parent);
+            if (!win_component_wide(part, name, sizeof name / sizeof *name))
                 return false;
-            }
 
-            HANDLE next = win_open_directory_component(win_parent_current(parent),
-                                                       name, parent->volume);
-            if (next == INVALID_HANDLE_VALUE && create_dirs && errno == ENOENT) {
-                next = win_create_directory_component(win_parent_current(parent),
-                                                      name, parent->volume);
-                if (next == INVALID_HANDLE_VALUE && errno == EEXIST)
-                    next = win_open_directory_component(win_parent_current(parent),
-                                                        name, parent->volume);
-            }
-            if (next == INVALID_HANDLE_VALUE) {
-                win_parent_close(parent);
+            HANDLE next = win_cache_directory(win_parent_current(parent), name,
+                                              prefix, create_dirs, parent->volume);
+            if (next == INVALID_HANDLE_VALUE)
                 return false;
-            }
             parent->handles[parent->count++] = next;
         }
     }
@@ -1227,22 +1305,18 @@ static bool win_open_user_directory(const char *guest, WinUserParent *directory)
         return true;
 
     if (directory->count >= sizeof directory->handles / sizeof *directory->handles) {
-        win_parent_close(directory);
         errno = ENAMETOOLONG;
         return false;
     }
 
     WCHAR name[600];
-    if (!win_component_wide(directory->leaf, name, sizeof name / sizeof *name)) {
-        win_parent_close(directory);
+    if (!win_component_wide(directory->leaf, name, sizeof name / sizeof *name))
         return false;
-    }
-    HANDLE child = win_open_directory_component(win_parent_current(directory),
-                                                name, directory->volume);
-    if (child == INVALID_HANDLE_VALUE) {
-        win_parent_close(directory);
+    HANDLE child = win_cache_directory(win_parent_current(directory), name,
+                                       directory->full_path, false,
+                                       directory->volume);
+    if (child == INVALID_HANDLE_VALUE)
         return false;
-    }
     directory->handles[directory->count++] = child;
     directory->leaf[0] = 0;
     return true;
