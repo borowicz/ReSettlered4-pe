@@ -1094,7 +1094,7 @@ static HANDLE win_open_user_root(DWORD *volume)
         FILE_READ_ATTRIBUTES | FILE_LIST_DIRECTORY | FILE_TRAVERSE |
             FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY,
         FILE_OPEN, FILE_OPEN_REPARSE_POINT, FILE_ATTRIBUTE_NORMAL,
-        FILE_SHARE_READ | FILE_SHARE_WRITE);
+        FILE_SHARE_READ);
     if (root == INVALID_HANDLE_VALUE) {
         ReleaseSRWLockExclusive(&win_dir_cache_lock);
         return root;
@@ -1136,8 +1136,8 @@ static HANDLE win_open_user_root(DWORD *volume)
 }
 
 /* Directory handles stay open for the process lifetime. Their share mode
- * excludes DELETE, preventing an ancestor from being moved after a file
- * descriptor has been returned to the caller. */
+ * excludes WRITE and DELETE, preventing an ancestor from being changed into
+ * a reparse point or moved after a file descriptor has been returned. */
 static HANDLE win_cache_directory(HANDLE parent, const WCHAR *name,
                                   const char *guest_path, bool create,
                                   DWORD volume)
@@ -1200,7 +1200,7 @@ static HANDLE win_open_directory_component(HANDLE parent, const WCHAR *name,
         FILE_READ_ATTRIBUTES | FILE_LIST_DIRECTORY | FILE_TRAVERSE |
             FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY,
         FILE_OPEN, FILE_OPEN_REPARSE_POINT, FILE_ATTRIBUTE_NORMAL,
-        FILE_SHARE_READ | FILE_SHARE_WRITE);
+        FILE_SHARE_READ);
     if (child == INVALID_HANDLE_VALUE)
         return child;
 
@@ -1219,7 +1219,7 @@ static HANDLE win_create_directory_component(HANDLE parent, const WCHAR *name,
         FILE_READ_ATTRIBUTES | FILE_LIST_DIRECTORY | FILE_TRAVERSE |
             FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY,
         FILE_CREATE, FILE_DIRECTORY_FILE, FILE_ATTRIBUTE_DIRECTORY,
-        FILE_SHARE_READ | FILE_SHARE_WRITE);
+        FILE_SHARE_READ);
     if (child == INVALID_HANDLE_VALUE)
         return child;
 
