@@ -96,7 +96,7 @@ The activity can contain the game mode, map filename and elapsed time. The appli
 ### F-04 — VFS path checks do not prevent symlink traversal in writable data
 
 **Severity:** High (filesystem boundary)  
-**Status:** POSIX user-data operations remediated in PR #4; Windows reparse points/junctions remain open. The handle-relative Win32/NT design and its validation requirements are documented in docs/security-windows-vfs.md; no Windows code fix is claimed.
+**Status:** POSIX user-data operations remediated in PR #4; Windows handle-relative enforcement and regression tests are proposed in PR #10. Windows CI/build validation remains pending.
 
 On POSIX, the VFS now resolves writable user-data paths from a pinned root directory descriptor. Intermediate components are opened with `openat(..., O_NOFOLLOW)`; leaf metadata uses `fstatat(..., AT_SYMLINK_NOFOLLOW)`; file reads/writes, metadata, copy-up, mkdir, delete and user-layer enumeration use descriptor-relative operations. It rejects symlink components, case-folding ambiguities, hard-linked regular files and cross-device subdirectories. Win32 guest file handles store canonical guest paths and reopen through the VFS instead of retaining arbitrary host paths.
 
@@ -105,8 +105,8 @@ Regression cases were added for symlinked parents/leaves, hard links, normal nes
 The `_WIN32` VFS fallback remains path-based. This PR does **not** close the Windows reparse-point/junction risk. The installed read-only game layer also retains path-based lookup.
 
 **Remaining remediation**
-- Replace Windows pathname-based traversal with handle-relative operations rooted at an opened directory, rejecting reparse points at each component.
-- Add Windows tests for junctions, symbolic links, reparse tags and concurrent replacement races.
+- Confirm that the Windows handle-relative implementation and directory-handle cache pass the Windows CI and adversarial regression suite in PR #10.
+- Extend the Windows tests with concurrent child-replacement stress if CI reveals any untested race.
 - Run the POSIX regression suite on Linux and macOS with sanitizers where supported.
 - Verify that reads, writes, copy-up, delete and directory enumeration cannot escape configured roots.
 
