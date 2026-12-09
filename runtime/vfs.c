@@ -355,57 +355,61 @@ static bool info_from_stat(const struct stat *st, VfsInfo *info)
 
 bool vfs_info(const char *guest, VfsInfo *info)
 {
-    char rel[600];
-    if (guest_rel(guest, rel, sizeof rel) && !rel[0] && opt.user_dir) {
-        int root = open(opt.user_dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-        if (root >= 0) {
-            struct stat root_st;
-            bool ok = !fstat(root, &root_st) && info_from_stat(&root_st, info);
-            int saved = errno;
-            close(root);
-            errno = saved;
-            if (ok)
-                return true;
-            return false;
+    if (opt.user_dir) {
+        char rel[600];
+        if (guest_rel(guest, rel, sizeof rel) && !rel[0]) {
+            int root = open(opt.user_dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+            if (root >= 0) {
+                struct stat root_st;
+                if (fstat(root, &root_st)) {
+                    int saved = errno;
+                    close(root);
+                    errno = saved;
+                    return false;
+                }
+                bool ok = info_from_stat(&root_st, info);
+                close(root);
+                return ok;
+            }
+            if (errno != ENOENT)
+                return false;
         }
-        if (errno != ENOENT)
-            return false;
-    }
 
-    char leaf[600];
-    int parent = open_user_parent(guest, false, leaf, sizeof leaf);
-    if (parent >= 0) {
-        struct stat st, parent_st;
-        int result = fstatat(parent, leaf, &st, AT_SYMLINK_NOFOLLOW);
-        int saved = errno;
-        if (!result && fstat(parent, &parent_st)) {
-            saved = errno;
+        char leaf[600];
+        int parent = open_user_parent(guest, false, leaf, sizeof leaf);
+        if (parent >= 0) {
+            struct stat st, parent_st;
+            int result = fstatat(parent, leaf, &st, AT_SYMLINK_NOFOLLOW);
+            int saved = errno;
+            if (!result && fstat(parent, &parent_st)) {
+                saved = errno;
+                close(parent);
+                errno = saved;
+                return false;
+            }
             close(parent);
-            errno = saved;
+            if (!result) {
+                if (S_ISLNK(st.st_mode)) {
+                    errno = ELOOP;
+                    return false;
+                }
+                if (st.st_dev != parent_st.st_dev) {
+                    errno = EXDEV;
+                    return false;
+                }
+                if (S_ISREG(st.st_mode) && st.st_nlink != 1) {
+                    errno = EMLINK;
+                    return false;
+                }
+                return info_from_stat(&st, info);
+            }
+            if (saved != ENOENT) {
+                errno = saved;
+                return false;
+            }
+        } else if (errno != ENOENT) {
             return false;
         }
-        close(parent);
-        if (!result) {
-            if (S_ISLNK(st.st_mode)) {
-                errno = ELOOP;
-                return false;
-            }
-            if (st.st_dev != parent_st.st_dev) {
-                errno = EXDEV;
-                return false;
-            }
-            if (S_ISREG(st.st_mode) && st.st_nlink != 1) {
-                errno = EMLINK;
-                return false;
-            }
-            return info_from_stat(&st, info);
-        }
-        if (saved != ENOENT) {
-            errno = saved;
-            return false;
-        }
-    } else if (errno != ENOENT) {
-        return false;
     }
 
     char host[700];
@@ -454,11 +458,13 @@ static int open_user_file(const char *guest, int flags, mode_t mode,
 int vfs_open(const char *guest, VfsOpenMode mode)
 {
     if (mode == VFS_OPEN_READ) {
-        int fd = open_user_file(guest, O_RDONLY, 0, false);
-        if (fd >= 0)
-            return fd;
-        if (errno != ENOENT)
-            return -1;
+        if (opt.user_dir) {
+            int fd = open_user_file(guest, O_RDONLY, 0, false);
+            if (fd >= 0)
+                return fd;
+            if (errno != ENOENT)
+                return -1;
+        }
 
         char host[700];
         if (!vfs_lookup_game(guest, host, sizeof host))
@@ -467,10 +473,15 @@ int vfs_open(const char *guest, VfsOpenMode mode)
         if (fd < 0)
             return -1;
         struct stat st;
-        if (fstat(fd, &st) || !S_ISREG(st.st_mode)) {
-            int saved = errno ? errno : EACCES;
+        if (fstat(fd, &st)) {
+            int saved = errno;
             close(fd);
             errno = saved;
+            return -1;
+        }
+        if (!S_ISREG(st.st_mode)) {
+            close(fd);
+            errno = EACCES;
             return -1;
         }
         return fd;
