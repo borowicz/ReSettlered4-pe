@@ -4,7 +4,7 @@
 
 The POSIX user-data VFS resolves each path component relative to a pinned directory descriptor and rejects symlinks. The current _WIN32 implementation still constructs host path strings and uses CRT/path-based operations such as _open, stat, mkdir, remove, fopen and rename. A junction, symbolic link or other reparse point inside the writable user-data tree can redirect those operations outside the configured tree. A path check followed by another pathname operation would also leave a time-of-check/time-of-use race.
 
-This page documents the Windows implementation proposed in PR #10 and its acceptance criteria. The changes are not considered validated until the Windows-specific test target passes in GitHub Actions and the supported Windows build succeeds.
+This page documents the Windows implementation proposed in PR #11 and its acceptance criteria. The changes are not considered validated until the Windows-specific test target passes in GitHub Actions and the supported Windows build succeeds.
 
 ## Required security model
 
@@ -57,7 +57,7 @@ Keep the public API in runtime/rt.h unchanged.
 
 The immutable game directory can remain path-based only as a separate, explicit host-trust boundary. No guest-controlled write may be routed to it.
 
-## Implementation status (PR #10)
+## Implementation status (PR #11)
 
 The proposed Windows implementation replaces the _WIN32 path-based user-data operations with NtCreateFile opens relative to validated directory handles. It rejects reparse points, cross-volume descendants, non-regular file leaves and files with multiple hard links. Reads and metadata fall back to the immutable game layer only on a genuine ENOENT; a rejected reparse point does not trigger a fallback.
 
@@ -71,7 +71,7 @@ The Windows-only target make test-windows-vfs covers:
 - Normal nested writes, copy-up, delete and directory enumeration.
 - Attempts to set a junction on or rename a cached directory, followed by a successful move after the test cache is shut down.
 
-The Windows Actions job runs this target before its normal build. This branch has not been compiled or executed on Windows in the current authoring environment. PR #10 must remain unvalidated until Actions reports a passing Windows test and build result; static source review is not a substitute.
+The Windows Actions job runs this target before its normal build. This branch has not been compiled or executed on Windows in the current authoring environment. PR #11 must remain unvalidated until Actions reports a passing Windows test and build result; static source review is not a substitute.
 
 ## Windows regression matrix
 
