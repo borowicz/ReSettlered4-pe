@@ -165,32 +165,50 @@ static void md5_hex(Md5 *m, char out[33])
 
 /* ---- the loader's offset table ---- */
 
-static bool rva_offset(const uint8_t *sec, unsigned nsec, uint32_t rva, uint32_t *off)
+static bool rva_offset(const uint8_t *sec, unsigned nsec, uint32_t rva,
+                        uint32_t *off, uint32_t *available)
 {
     for (unsigned i = 0; i < nsec; i++, sec += 40) {
-        uint32_t va = le32(sec + 12), size = SDL_max(le32(sec + 8), le32(sec + 16));
-        if (rva >= va && rva - va < size) {
-            uint32_t delta = rva - va, raw = le32(sec + 20);
-            if (delta > UINT32_MAX - raw)
-                return false;
-            *off = raw + delta;
-            return true;
-        }
+        uint32_t va = le32(sec + 12);
+        uint32_t virtual_size = le32(sec + 8);
+        uint32_t raw_size = le32(sec + 16);
+        uint32_t span = SDL_max(virtual_size, raw_size);
+        if (rva < va || rva - va >= span)
+            continue;
+
+        uint32_t delta = rva - va;
+        uint32_t raw = le32(sec + 20);
+        /* An RVA in the virtual-only tail has no corresponding file bytes. */
+        if (delta >= raw_size || delta > UINT32_MAX - raw)
+            return false;
+        *off = raw + delta;
+        if (available)
+            *available = raw_size - delta;
+        return true;
     }
     return false;
 }
 
-/* the resource directory entry with this id (any: the first) at dir below base */
-static bool resource_entry(Setup *s, uint32_t base, uint32_t dir, int id, uint32_t *to)
+/* The resource directory is relative to base and must stay within its declared
+ * IMAGE_DATA_DIRECTORY size, not merely somewhere else in the PE file. */
+static bool resource_entry(Setup *s, uint32_t base, uint32_t resource_size,
+                           uint32_t dir, int id, uint32_t *to)
 {
     uint8_t d[16], e[8];
+    if (dir > resource_size || resource_size - dir < sizeof d)
+        return fail(s, "the installer's resource directory entry is out of bounds");
+
     uint64_t directory = (uint64_t)base + dir;
     if (!read_at(s, directory, d, sizeof d))
         return false;
     unsigned n = (unsigned)le16(d + 12) + le16(d + 14);
+    size_t available = resource_size - dir - sizeof d;
+    if (n > available / sizeof e)
+        return fail(s, "the installer's resource directory has an invalid entry count");
+
     for (unsigned i = 0; i < n; i++) {
-        uint64_t entry = directory + 16u + (uint64_t)8 * i;
-        if (entry < directory || !read_at(s, entry, e, sizeof e))
+        uint64_t entry = directory + sizeof d + (uint64_t)sizeof e * i;
+        if (!read_at(s, entry, e, sizeof e))
             return false;
         uint32_t name = le32(e);
         if (id < 0 || (!(name & 0x80000000u) && name == (uint32_t)id)) {
@@ -215,22 +233,34 @@ static bool find_offsets(Setup *s, uint32_t *headers, uint32_t *data)
     unsigned nsec = le16(h + pe + 6), optsz = le16(h + pe + 20);
     size_t opt_off = (size_t)pe + 24u;
     if (optsz < 96u + 3u * 8u || opt_off > sizeof h ||
-        optsz > sizeof h - opt_off || le16(h + opt_off) != 0x10b)
+        optsz > sizeof h - opt_off || le16(h + opt_off) != 0x10b ||
+        le32(h + opt_off + 92) < 3u)
         return fail(s, "the file is not a 32-bit Windows program");
     size_t sec_off = opt_off + optsz;
     if (sec_off > sizeof h || nsec > (sizeof h - sec_off) / 40u)
         return fail(s, "the installer's PE section table is out of bounds");
 
     const uint8_t *opt = h + opt_off, *sec = h + sec_off;
-    uint32_t base, at, off;
+    uint32_t base, resource_available, at, off, data_available;
+    uint32_t resource_rva = le32(opt + 96 + 2 * 8);
+    uint32_t resource_size = le32(opt + 96 + 2 * 8 + 4);
     uint8_t e[16], t[44];
-    if (!rva_offset(sec, nsec, le32(opt + 96 + 2 * 8), &base) || !resource_entry(s, base, 0, 10, &at) ||
-        !(at >> 31) || !resource_entry(s, base, at & 0x7fffffff, 11111, &at) || !(at >> 31) ||
-        !resource_entry(s, base, at & 0x7fffffff, -1, &at) || at >> 31)
+    if (!resource_size ||
+        !rva_offset(sec, nsec, resource_rva, &base, &resource_available) ||
+        resource_size > resource_available ||
+        !resource_entry(s, base, resource_size, 0, 10, &at) ||
+        !(at >> 31) ||
+        !resource_entry(s, base, resource_size, at & 0x7fffffff, 11111, &at) ||
+        !(at >> 31) ||
+        !resource_entry(s, base, resource_size, at & 0x7fffffff, -1, &at) ||
+        (at >> 31))
         return fail(s, "the file is no Inno Setup installer: it has no offset table (resource 11111)");
+
     uint64_t resource_data = (uint64_t)base + at;
-    if (resource_data < base || !read_at(s, resource_data, e, sizeof e) ||
-        !rva_offset(sec, nsec, le32(e), &off) || le32(e + 4) < sizeof t ||
+    if (!read_at(s, resource_data, e, sizeof e) ||
+        le32(e + 4) < sizeof t ||
+        !rva_offset(sec, nsec, le32(e), &off, &data_available) ||
+        le32(e + 4) > data_available ||
         !read_at(s, off, t, sizeof t))
         return fail(s, "the file is no Inno Setup installer: it has no offset table (resource 11111)");
     static const uint8_t magic[12] = {'r', 'D', 'l', 'P', 't', 'S', 0xcd, 0xe6, 0xd7, 0x7b, 0x0b, 0x2a};
@@ -294,8 +324,11 @@ static uint8_t *read_block(Setup *s, uint64_t *off, size_t *size)
     }
     CLzmaDec dec;
     LzmaDec_Construct(&dec);
-    if (n < LZMA_PROPS_SIZE) {
-        fail(s, "a header block of the installer has no valid LZMA properties");
+    CLzmaProps properties;
+    if (n < LZMA_PROPS_SIZE ||
+        LzmaProps_Decode(&properties, raw, LZMA_PROPS_SIZE) != SZ_OK ||
+        properties.dicSize > INNO_MAX_HEADER_DECOMPRESSED) {
+        fail(s, "a header block of the installer has invalid or oversized LZMA properties");
         goto bad;
     }
     if (LzmaDec_Allocate(&dec, raw, LZMA_PROPS_SIZE, &lzma_allocator) != SZ_OK) {
