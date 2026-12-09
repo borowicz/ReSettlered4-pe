@@ -5,7 +5,7 @@
 - **F-01 (updater integrity):** SHA-256 verification against GitHub release asset metadata merged in PR #7; an independently signed manifest remains open.
 - **F-02 (Discord Rich Presence):** default OFF with explicit opt-in merged in PR #5.
 - **F-03 (macOS code signing):** Developer ID signing and notarization remain open.
-- **F-04 (VFS confinement):** POSIX user-data operations merged in PR #4; Windows reparse-point/junction handling remains open.
+- **F-04 (VFS confinement):** POSIX user-data operations merged in PR #4; Windows handle-relative remediation design is recorded in PR #9, with implementation and Windows tests still open.
 - **F-05 (JSON parser):** bounded parsing and Unicode/grammar validation merged in PR #3; fuzzing remains recommended.
 - **F-06 (Inno Setup parser):** fuzzing and malformed-input validation remain open.
 - **F-07 (RecompLauncher filesystem operations):** path-based TOCTOU review and adversarial tests remain open.
@@ -96,7 +96,7 @@ The activity can contain the game mode, map filename and elapsed time. The appli
 ### F-04 — VFS path checks do not prevent symlink traversal in writable data
 
 **Severity:** High (filesystem boundary)  
-**Status:** POSIX user-data operations remediated in PR #4; Windows reparse points/junctions remain open.
+**Status:** POSIX user-data operations remediated in PR #4; Windows reparse points/junctions remain open. The handle-relative Win32/NT design and its validation requirements are documented in docs/security-windows-vfs.md; no Windows code fix is claimed.
 
 On POSIX, the VFS now resolves writable user-data paths from a pinned root directory descriptor. Intermediate components are opened with `openat(..., O_NOFOLLOW)`; leaf metadata uses `fstatat(..., AT_SYMLINK_NOFOLLOW)`; file reads/writes, metadata, copy-up, mkdir, delete and user-layer enumeration use descriptor-relative operations. It rejects symlink components, case-folding ambiguities, hard-linked regular files and cross-device subdirectories. Win32 guest file handles store canonical guest paths and reopen through the VFS instead of retaining arbitrary host paths.
 
