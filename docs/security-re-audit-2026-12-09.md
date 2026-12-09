@@ -151,10 +151,10 @@ The setup lock is also opened by path: POSIX uses open(O_CREAT) without O_NOFOLL
 
 PR #6 pins GitHub Actions to full commit SHAs, disables persisted checkout credentials in relevant jobs, restricts default workflow token permissions, and pins/checksums selected downloaded build tools.
 
-Draft PR #13 adds release-only SPDX SBOM generation, SHA256SUMS and GitHub/Sigstore attestations for packages, SBOM and checksums, using full-SHA-pinned actions and granting attestation permissions only to the release job.
+Draft PR #13 adds SPDX SBOM generation, SHA256SUMS and GitHub/Sigstore attestations for packages, SBOM and checksums, using full-SHA-pinned actions and granting attestation permissions only to the release job. It also adds a non-publishing workflow_dispatch validation path so the metadata/attestation steps can be tested without creating a GitHub Release.
 
 **Remaining work**
-- Run an actual release workflow and verify that the SBOM, checksums and attestations are produced and can be verified.
+- Run the non-publishing validate_release workflow_dispatch path, verify SBOM/checksum artifacts and attestations, then verify the normal tag-based release path before enabling production publication.
 - Pin or lock Homebrew, MSYS2 and apt packages to reviewed versions or immutable snapshots.
 - Protect release tags and separate any signing keys from ordinary build/test jobs.
 - Track toolchain/dependency updates deliberately; an SBOM is inventory, not proof that dependencies are safe.
