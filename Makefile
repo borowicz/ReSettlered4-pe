@@ -121,7 +121,7 @@ REV := $(if $(REV),$(REV)$(if $(shell git status --porcelain --untracked-files=n
 REV_TIME := $(or $(shell git log -1 --format=%ct 2>/dev/null),0)
 VERSION_H := $(BUILD)/version.h
 
-.PHONY: all recomp run clean clean-gen tcc shaders dist test test-vfs test-json test-sha256 inno-fuzz inno-fuzz-smoke FORCE
+.PHONY: all recomp run clean clean-gen tcc shaders dist test test-vfs test-json test-sha256 test-inno-paths inno-fuzz inno-fuzz-smoke FORCE
 all: $(RECOMP)
 	@$(MAKE) --no-print-directory $(GEN_STAMP)
 	@$(MAKE) --no-print-directory $(BIN) $(SDL_DLL)
@@ -280,7 +280,15 @@ $(TEST_VFS_COPY_UP_FAULTS): tests/vfs_copy_up_faults.c runtime/vfs.c
 
 # Strict JSON parser regression tests; independent of the runtime and SDL.
 TEST_JSON := $(BUILD)/tests/json_parser
-test: test-vfs test-json test-sha256
+test: test-vfs test-json test-sha256 test-inno-paths
+TEST_INNO_PATHS := $(BUILD)/tests/inno_paths
+test-inno-paths: $(TEST_INNO_PATHS)
+	$(TEST_INNO_PATHS)
+
+$(TEST_INNO_PATHS): tests/inno_paths.c runtime/inno.c runtime/inno.h third_party/lzma/LzmaDec.c $(wildcard third_party/tinf/*.c)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(WARN) $(SDL_CFLAGS) -DINNO_TESTING=1 -Iruntime -o $@ tests/inno_paths.c runtime/inno.c third_party/lzma/LzmaDec.c $(wildcard third_party/tinf/*.c) $(SDL_LIBS) -lm
+
 test-json: $(TEST_JSON)
 	$(TEST_JSON)
 
