@@ -79,8 +79,29 @@ static bool official_asset_url(const char *value)
 {
     static const char prefix[] =
         "https://github.com/fthomys/ReSettlered4/releases/download/";
-    return value && !strncmp(value, prefix, sizeof prefix - 1) &&
-           value[sizeof prefix - 1] != 0;
+    if (!value || strchr(value, '\\r') || strchr(value, '\\n'))
+        return false;
+    if (!strncmp(value, prefix, sizeof prefix - 1))
+        return value[sizeof prefix - 1] != 0;
+
+    /* S4R_UPDATE_URL is an explicit fixture override used by updater tests.
+     * Keep fixtures on GitHub Releases URLs; never allow an arbitrary host. */
+    const char *override = SDL_getenv("S4R_UPDATE_URL");
+    static const char github[] = "https://github.com/";
+    static const char release_path[] = "/releases/download/";
+    if (!override || !override[0] || strncmp(value, github, sizeof github - 1))
+        return false;
+
+    const char *owner = value + sizeof github - 1;
+    const char *repo = strchr(owner, '/');
+    const char *release = repo ? strchr(repo + 1, '/') : NULL;
+    if (!repo || repo == owner || !release || release == repo + 1 ||
+        strncmp(release, release_path, sizeof release_path - 1))
+        return false;
+
+    const char *tag_and_asset = release + sizeof release_path - 1;
+    const char *asset = strchr(tag_and_asset, '/');
+    return asset && asset != tag_and_asset && asset[1] != 0;
 }
 
 static bool hash_download(const char *path, char digest[65], uint64_t *file_size)
