@@ -53,11 +53,11 @@ The highest-priority remaining concerns are:
 ### F-01 — Update artifact authenticity is not independently verified
 
 **Severity:** High  
-**Status:** Confirmed in reviewed updater source
+**Status:** Partially remediated in PR #7; independently signed publisher metadata remains open.
 
-`runtime/update.c` fetches release metadata and the selected package using the system `curl`. It validates the release build marker, chooses an asset by platform-specific suffix, and compares the downloaded file size with the size in GitHub asset metadata.
+`runtime/update.c` now requires exactly one platform-matching release asset, validates its HTTPS URL, numeric size and GitHub `digest` field, then streams the downloaded file through SHA-256 before installation. It rejects missing/malformed digests, duplicate platform assets, size mismatches and byte-level digest mismatches. The shared `common/sha256.c` implementation now exposes incremental and file-hashing APIs with known-vector regression tests.
 
-No artifact SHA-256 comparison or signed release-manifest verification was identified. A matching size is not a cryptographic integrity check. HTTPS protects the transport but does not provide an independently verifiable release statement.
+The digest is still obtained from the same GitHub release API as the asset. This detects download corruption, asset mix-ups and metadata/asset inconsistencies, but it does **not** independently authenticate the publisher if the upstream repository, release account or API metadata is compromised. HTTPS protects the transport; it is not a publisher signature.
 
 **Recommended remediation**
 - Publish a manifest with artifact name, platform, version, SHA-256, source commit and build provenance.
