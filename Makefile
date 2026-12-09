@@ -121,7 +121,7 @@ REV := $(if $(REV),$(REV)$(if $(shell git status --porcelain --untracked-files=n
 REV_TIME := $(or $(shell git log -1 --format=%ct 2>/dev/null),0)
 VERSION_H := $(BUILD)/version.h
 
-.PHONY: all recomp run clean clean-gen tcc shaders dist test test-vfs test-json test-sha256 inno-fuzz inno-fuzz-smoke FORCE
+.PHONY: all recomp run clean clean-gen tcc shaders dist test test-vfs test-json test-sha256 json-fuzz json-fuzz-smoke inno-fuzz inno-fuzz-smoke FORCE
 all: $(RECOMP)
 	@$(MAKE) --no-print-directory $(GEN_STAMP)
 	@$(MAKE) --no-print-directory $(BIN) $(SDL_DLL)
@@ -318,6 +318,26 @@ inno-fuzz-smoke: $(INNO_FUZZER)
 		-max_len=4194304 -dict=tests/inno.dict -seed=20261209 \
 		-print_final_stats=1 $(BUILD)/inno-corpus
 
+# LibFuzzer target for the production JSON parser. The parser's own bounds
+# remain authoritative; the harness caps individual test inputs at 1 MiB.
+JSON_FUZZER := $(BUILD)/fuzz/json_parser
+JSON_FUZZ_FLAGS := -O1 -g -std=gnu11 -fno-omit-frame-pointer -fno-sanitize-recover=all
+JSON_FUZZ_SANITIZERS := -fsanitize=fuzzer,address,undefined
+
+json-fuzz: $(JSON_FUZZER)
+
+json-fuzz-smoke: $(JSON_FUZZER)
+	@mkdir -p $(BUILD)/json-corpus
+	@printf '%s' '{"enabled":true,"items":[1,2,3],"label":"hello"}' > $(BUILD)/json-corpus/valid-object
+	@printf '%s' '"\\uD83D\\uDE80"' > $(BUILD)/json-corpus/unicode-surrogate
+	@printf '%s' '{"broken":[1,2,}' > $(BUILD)/json-corpus/trailing-comma
+	@printf '%s' '"\\uD800"' > $(BUILD)/json-corpus/unpaired-surrogate
+	$(JSON_FUZZER) -max_total_time=20 -timeout=2 -rss_limit_mb=1024 \
+		-max_len=1048576 -seed=20261209 -print_final_stats=1 $(BUILD)/json-corpus
+
+$(JSON_FUZZER): tests/fuzz_json.c recomp/json.c recomp/recomp.h common/pe.h common/sha256.h
+	@mkdir -p $(dir $@)
+	$(FUZZ_CC) $(JSON_FUZZ_FLAGS) $(JSON_FUZZ_SANITIZERS) -Irecomp -Icommon -o $@ tests/fuzz_json.c recomp/json.c
 $(INNO_FUZZER): $(INNO_FUZZ_SRCS) runtime/inno.h tests/inno.dict $(wildcard third_party/lzma/*.h) $(wildcard third_party/tinf/*.h)
 	@mkdir -p $(dir $@)
 	$(FUZZ_CC) $(INNO_FUZZ_FLAGS) $(INNO_FUZZ_SANITIZERS) $(INNO_FUZZ_LIMITS) \
