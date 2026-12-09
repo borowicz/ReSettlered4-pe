@@ -329,7 +329,7 @@ static uint8_t *read_block(Setup *s, uint64_t *off, size_t *size)
         len += dl;
         in += sl;
         if (st == LZMA_STATUS_FINISHED_WITH_MARK ||
-            (!full && st == LZMA_STATUS_MAYBE_FINISHED_WITH_MARK)) {
+            (!full && st == LZMA_STATUS_MAYBE_FINISHED_WITHOUT_MARK)) {
             if (in != n) {
                 LzmaDec_Free(&dec, &lzma_allocator);
                 fail(s, "a header block of the installer has trailing data after LZMA");
