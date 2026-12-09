@@ -1176,6 +1176,46 @@ static HANDLE win_cache_directory(HANDLE parent, const WCHAR *name,
     return directory;
 }
 
+/* Guest ANSI paths use the runtime's emulated code page 1252, which
+ * maps each byte directly to the same Unicode code point. opt.user_dir is
+ * host UTF-8 and is converted separately by win_utf8_wide(). */
+static bool win_guest_wide(const char *text, WCHAR *wide, size_t capacity)
+{
+    if (!text || !wide || !capacity) {
+        errno = EINVAL;
+        return false;
+    }
+    size_t length = strlen(text);
+    if (length + 1 > capacity) {
+        errno = ENAMETOOLONG;
+        return false;
+    }
+    for (size_t i = 0; i < length; i++)
+        wide[i] = (WCHAR)(unsigned char)text[i];
+    wide[length] = 0;
+    return true;
+}
+
+/* Return a name only when it is representable by the emulated ANSI path API. */
+static bool win_wide_guest(const WCHAR *wide, size_t length,
+                           char *text, size_t capacity)
+{
+    if (!wide || !text || length + 1 > capacity) {
+        errno = ENAMETOOLONG;
+        return false;
+    }
+    for (size_t i = 0; i < length; i++) {
+        if (wide[i] > 0xff || !wide[i] || wide[i] == L'/' ||
+            wide[i] == L'\\' || wide[i] == L':') {
+            errno = EILSEQ;
+            return false;
+        }
+        text[i] = (char)(unsigned char)wide[i];
+    }
+    text[length] = 0;
+    return true;
+}
+
 static bool win_component_wide(const char *component, WCHAR *wide, size_t capacity)
 {
     if (!component || !component[0] || strchr(component, '/') ||
@@ -1183,7 +1223,7 @@ static bool win_component_wide(const char *component, WCHAR *wide, size_t capaci
         errno = EINVAL;
         return false;
     }
-    if (!win_utf8_wide(component, wide, capacity))
+    if (!win_guest_wide(component, wide, capacity))
         return false;
     if (!wide[0] || !wcscmp(wide, L".") || !wcscmp(wide, L"..")) {
         errno = EINVAL;
@@ -1786,31 +1826,21 @@ static bool win_list_user_into(const char *guest_dir, const char *pattern,
                     memcpy(name_wide, entry->FileName, entry->FileNameLength);
                     name_wide[chars] = 0;
                     if (wcscmp(name_wide, L".") && wcscmp(name_wide, L"..")) {
-                        int bytes = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS,
-                                                        name_wide, (int)chars,
-                                                        NULL, 0, NULL, NULL);
-                        if (bytes > 0) {
-                            char name[2400];
-                            if (bytes < (int)sizeof name &&
-                                WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS,
-                                                    name_wide, (int)chars,
-                                                    name, bytes, NULL, NULL) == bytes) {
-                                name[bytes] = 0;
-                                if (wild_match(pattern, name)) {
-                                    HANDLE child = win_nt_create(
-                                        directory, name_wide,
-                                        FILE_READ_ATTRIBUTES, FILE_OPEN,
-                                        FILE_OPEN_REPARSE_POINT,
-                                        FILE_ATTRIBUTE_NORMAL,
-                                        FILE_SHARE_READ | FILE_SHARE_WRITE);
-                                    if (child != INVALID_HANDLE_VALUE) {
-                                        if (win_check_handle(child, volume, -1, NULL))
-                                            ok = win_append_name(names, count, name);
-                                        CloseHandle(child);
-                                    } else if (errno == ENOMEM) {
-                                        ok = false;
-                                    }
-                                }
+                        char name[600];
+                        if (win_wide_guest(name_wide, chars, name, sizeof name) &&
+                            wild_match(pattern, name)) {
+                            HANDLE child = win_nt_create(
+                                directory, name_wide,
+                                FILE_READ_ATTRIBUTES, FILE_OPEN,
+                                FILE_OPEN_REPARSE_POINT,
+                                FILE_ATTRIBUTE_NORMAL,
+                                FILE_SHARE_READ | FILE_SHARE_WRITE);
+                            if (child != INVALID_HANDLE_VALUE) {
+                                if (win_check_handle(child, volume, -1, NULL))
+                                    ok = win_append_name(names, count, name);
+                                CloseHandle(child);
+                            } else if (errno == ENOMEM) {
+                                ok = false;
                             }
                         }
                     }
