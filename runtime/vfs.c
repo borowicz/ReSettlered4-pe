@@ -149,9 +149,16 @@ static bool wild_match(const char *pattern, const char *name);
  * ambiguous case-folded names and every symlink/reparse-like POSIX link. */
 static int find_case_name(int dirfd, const char *part, char *actual, size_t n)
 {
-    DIR *dir = fdopendir(dup(dirfd));
-    if (!dir)
+    /* openat(".") creates a new open-file description with an independent
+     * directory offset; dup(dirfd) would share readdir's offset. */
+    int scan_fd = openat(dirfd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (scan_fd < 0)
         return -1;
+    DIR *dir = fdopendir(scan_fd);
+    if (!dir) {
+        close(scan_fd);
+        return -1;
+    }
 
     bool found = false;
     char candidate[600];
@@ -400,6 +407,7 @@ static int open_user_file(const char *guest, int flags, mode_t mode,
     if (fstat(fd, &st) || fstat(parent, &parent_st)) {
         saved = errno;
         close(fd);
+        close(parent);
         errno = saved;
         return -1;
     }
@@ -442,13 +450,31 @@ int vfs_open(const char *guest, VfsOpenMode mode)
 
     int flags;
     bool create_dirs = mode != VFS_OPEN_UPDATE;
+    bool truncate = false;
     switch (mode) {
-    case VFS_OPEN_UPDATE: flags = O_RDWR; break;
-    case VFS_OPEN_WRITE: flags = O_RDWR | O_CREAT | O_TRUNC; break;
-    case VFS_OPEN_NEW: flags = O_WRONLY | O_CREAT | O_EXCL; break;
-    default: errno = EINVAL; return -1;
+    case VFS_OPEN_UPDATE:
+        flags = O_RDWR;
+        break;
+    case VFS_OPEN_WRITE:
+        /* Validate O_NOFOLLOW, file type and link count before truncating. */
+        flags = O_RDWR | O_CREAT;
+        truncate = true;
+        break;
+    case VFS_OPEN_NEW:
+        flags = O_RDWR | O_CREAT | O_EXCL;
+        break;
+    default:
+        errno = EINVAL;
+        return -1;
     }
-    return open_user_file(guest, flags, 0600, create_dirs);
+    int fd = open_user_file(guest, flags, 0600, create_dirs);
+    if (fd >= 0 && truncate && ftruncate(fd, 0)) {
+        int saved = errno;
+        close(fd);
+        errno = saved;
+        return -1;
+    }
+    return fd;
 }
 
 bool vfs_mkdir(const char *guest)
@@ -465,9 +491,10 @@ bool vfs_mkdir(const char *guest)
         return false;
     }
     if (found) {
-        struct stat st;
-        bool ok = !fstatat(parent, actual, &st, AT_SYMLINK_NOFOLLOW) &&
-                  S_ISDIR(st.st_mode);
+        struct stat st, parent_st;
+        bool ok = !fstat(parent, &parent_st) &&
+                  !fstatat(parent, actual, &st, AT_SYMLINK_NOFOLLOW) &&
+                  st.st_dev == parent_st.st_dev && S_ISDIR(st.st_mode);
         close(parent);
         return ok;
     }
@@ -509,13 +536,23 @@ bool vfs_copy_up(const char *guest)
 
     struct stat st, parent_st;
     if (!fstatat(parent, leaf, &st, AT_SYMLINK_NOFOLLOW)) {
-        bool ok = !fstat(parent, &parent_st) &&
-                  st.st_dev == parent_st.st_dev &&
-                  S_ISREG(st.st_mode) && st.st_nlink == 1;
+        int error = 0;
+        if (fstat(parent, &parent_st))
+            error = errno;
+        else if (st.st_dev != parent_st.st_dev)
+            error = EXDEV;
+        else if (S_ISLNK(st.st_mode))
+            error = ELOOP;
+        else if (!S_ISREG(st.st_mode))
+            error = EACCES;
+        else if (st.st_nlink != 1)
+            error = EMLINK;
         close(parent);
-        if (!ok && !errno)
-            errno = EMLINK;
-        return ok;
+        if (error) {
+            errno = error;
+            return false;
+        }
+        return true;
     }
     if (errno != ENOENT) {
         close(parent);
@@ -585,11 +622,18 @@ bool vfs_copy_up(const char *guest)
 
     if (ok) {
         if (!linkat(parent, temp, parent, leaf, 0)) {
-            unlinkat(parent, temp, 0);
+            if (unlinkat(parent, temp, 0)) {
+                int saved = errno;
+                unlinkat(parent, leaf, 0);
+                errno = saved;
+                ok = false;
+            }
         } else if (errno == EEXIST) {
-            struct stat existing;
-            ok = !fstatat(parent, leaf, &existing, AT_SYMLINK_NOFOLLOW) &&
-                 S_ISREG(existing.st_mode);
+            struct stat existing, parent_st;
+            ok = !fstat(parent, &parent_st) &&
+                 !fstatat(parent, leaf, &existing, AT_SYMLINK_NOFOLLOW) &&
+                 existing.st_dev == parent_st.st_dev &&
+                 S_ISREG(existing.st_mode) && existing.st_nlink == 1;
         } else {
             ok = false;
         }
