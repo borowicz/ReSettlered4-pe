@@ -114,22 +114,6 @@ static void expect_absent(const WCHAR *path, const char *message)
     check(!exists(path), message);
 }
 
-static int vfs_read(const char *guest, char *out, size_t capacity)
-{
-    int fd = vfs_open(guest, VFS_OPEN_READ);
-    if (fd < 0)
-        return -1;
-    int got = _read(fd, out, (unsigned)(capacity - 1));
-    int saved = errno;
-    int closed = _close(fd);
-    if (got < 0 || closed != 0) {
-        errno = saved;
-        return -1;
-    }
-    out[got] = 0;
-    return got;
-}
-
 static void expect_vfs_open_rejected(const char *guest, const char *message)
 {
     int fd = vfs_open(guest, VFS_OPEN_READ);
@@ -440,7 +424,7 @@ int main(void)
     int fd = vfs_open("C:\\Settlers4\\safe\\nested-file.txt", VFS_OPEN_WRITE);
     check(fd >= 0, "normal nested write creates directories using handles");
     const char normal[] = "normal user data";
-    check(_write(fd, normal, sizeof normal - 1) == sizeof normal - 1,
+    check(_write(fd, normal, (unsigned)(sizeof normal - 1)) == (int)(sizeof normal - 1),
           "write normal user file");
     check(_close(fd) == 0, "close normal user file");
     check(file_equals(safe_file, normal), "normal nested file exists in user layer");
