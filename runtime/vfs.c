@@ -1811,6 +1811,19 @@ static bool win_list_user_into(const char *guest_dir, const char *pattern,
     return ok;
 }
 
+#ifdef S4R_VFS_TESTING
+void vfs_test_shutdown(void)
+{
+    AcquireSRWLockExclusive(&win_dir_cache_lock);
+    for (size_t i = 0; i < win_dir_cache_count; i++) {
+        if (win_dir_cache[i].handle != INVALID_HANDLE_VALUE)
+            CloseHandle(win_dir_cache[i].handle);
+    }
+    win_dir_cache_count = 0;
+    ReleaseSRWLockExclusive(&win_dir_cache_lock);
+}
+#endif
+
 #endif
 
 uint32_t vfs_attributes(const char *guest)
