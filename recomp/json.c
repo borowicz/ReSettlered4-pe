@@ -249,12 +249,16 @@ static Json *parse_value(Parser *ps, unsigned depth);
 
 static void add_item(Json *j, char *key, Json *value)
 {
-    j->items = xrealloc(j->items, (j->n + 1) * sizeof *j->items);
-    j->items[j->n] = value;
-    if (j->type == J_OBJ) {
-        j->keys = xrealloc(j->keys, (j->n + 1) * sizeof *j->keys);
-        j->keys[j->n] = key;
+    if (j->n == j->cap) {
+        size_t cap = j->cap ? j->cap * 2 : 8;
+        j->items = xrealloc(j->items, cap * sizeof *j->items);
+        if (j->type == J_OBJ)
+            j->keys = xrealloc(j->keys, cap * sizeof *j->keys);
+        j->cap = cap;
     }
+    j->items[j->n] = value;
+    if (j->type == J_OBJ)
+        j->keys[j->n] = key;
     j->n++;
 }
 
