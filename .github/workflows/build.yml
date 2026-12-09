@@ -193,12 +193,11 @@ jobs:
             mingw-w64-ucrt-x86_64-pkgconf
             mingw-w64-ucrt-x86_64-sdl3
       - name: Inno archive path validation
-        run: make test-inno-paths
-      - name: Build
         run: |
-          # the checkout belongs to another user than MSYS2's git expects
           git config --global --add safe.directory "$(pwd)"
-          make -j"$(nproc)" tcc
+          make test-inno-paths
+      - name: Build
+        run: make -j"$(nproc)" tcc
       - name: Package
         run: tools/package.sh "${{ needs.version.outputs.version }}" dist
       - name: Installer
