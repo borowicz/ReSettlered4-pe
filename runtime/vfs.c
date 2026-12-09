@@ -690,6 +690,8 @@ bool vfs_copy_up(const char *guest)
             if (error) {
                 errno = error;
                 ok = false;
+            } else if (unlinkat(parent, temp, 0)) {
+                ok = false;
             }
         } else {
             ok = false;
