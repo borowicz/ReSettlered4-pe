@@ -50,6 +50,24 @@ static void test_vectors(void)
     free(million);
 }
 
+static void test_digest_parse(void)
+{
+    char parsed[65];
+    const char lower[] = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    const char upper[] = "0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF";
+    check(sha256_parse_hex(lower, parsed), "parse lowercase SHA-256 digest");
+    check(!strcmp(parsed, lower), "preserve lowercase digest");
+    check(sha256_parse_hex(upper, parsed), "parse uppercase SHA-256 digest");
+    check(!strcmp(parsed, lower), "normalize uppercase digest");
+
+    check(!sha256_parse_hex("sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", parsed),
+          "reject prefixed digest in raw hex parser");
+    check(!sha256_parse_hex("0123456789abcdef", parsed), "reject short digest");
+    check(!sha256_parse_hex("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdeg", parsed),
+          "reject non-hex digest");
+    check(!sha256_parse_hex(NULL, parsed), "reject missing digest");
+}
+
 static void test_file_hash(void)
 {
     char path[] = "/tmp/resettlered4-sha256.XXXXXX";
@@ -81,6 +99,7 @@ static void test_file_hash(void)
 int main(void)
 {
     test_vectors();
+    test_digest_parse();
     test_file_hash();
     puts("PASS: SHA-256 tests");
     return 0;
