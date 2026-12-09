@@ -5,6 +5,7 @@
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <limits.h>
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
@@ -763,6 +764,12 @@ static bool list_user_into(const char *guest_dir, const char *pattern,
 
 #ifndef FILE_OPEN_REPARSE_POINT
 #define FILE_OPEN_REPARSE_POINT 0x00200000
+#endif
+#ifndef FILE_ADD_FILE
+#define FILE_ADD_FILE 0x00000002
+#endif
+#ifndef FILE_ADD_SUBDIRECTORY
+#define FILE_ADD_SUBDIRECTORY 0x00000004
 #endif
 #ifndef FILE_DIRECTORY_FILE
 #define FILE_DIRECTORY_FILE 0x00000001
@@ -1628,7 +1635,7 @@ bool vfs_copy_up(const char *guest)
         /* A competing writer may have published a valid user override. */
         if (publish_error == EEXIST) {
             HANDLE raced = win_open_user_object(guest, false, false, false,
-                                                 FILE_READ_ATTRIBUTES, false, false);
+                                                 FILE_READ_ATTRIBUTES, false, false, NULL);
             if (raced != INVALID_HANDLE_VALUE) {
                 CloseHandle(raced);
                 ok = true;
