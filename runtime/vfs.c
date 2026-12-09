@@ -326,12 +326,14 @@ static int open_user_directory(const char *guest)
     close(parent);
     if (dirfd >= 0) {
         struct stat dir_st;
-        if (fstat(dirfd, &dir_st) || dir_st.st_dev != root_st.st_dev) {
-            saved = errno ? errno : EXDEV;
+        if (fstat(dirfd, &dir_st)) {
+            saved = errno;
             close(dirfd);
             dirfd = -1;
-            if (!saved)
-                saved = EXDEV;
+        } else if (dir_st.st_dev != root_st.st_dev) {
+            saved = EXDEV;
+            close(dirfd);
+            dirfd = -1;
         }
     }
     close(root);
