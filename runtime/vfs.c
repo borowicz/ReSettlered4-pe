@@ -1035,6 +1035,21 @@ static bool win_check_handle(HANDLE handle, DWORD volume, int directory_mode,
     return true;
 }
 
+#define VFS_WIN_DIR_CACHE_MAX 1024
+
+typedef struct {
+    char guest_path[600];
+    HANDLE handle;
+    DWORD volume;
+} WinDirCacheEntry;
+
+static WinDirCacheEntry win_dir_cache[VFS_WIN_DIR_CACHE_MAX];
+static size_t win_dir_cache_count;
+static SRWLOCK win_dir_cache_lock = SRWLOCK_INIT;
+
+static HANDLE win_open_directory_component(HANDLE parent, const WCHAR *name,
+                                           DWORD volume);
+
 static HANDLE win_open_user_root(DWORD *volume)
 {
     if (!opt.user_dir || !opt.user_dir[0]) {
@@ -1203,18 +1218,6 @@ static HANDLE win_create_directory_component(HANDLE parent, const WCHAR *name,
 /* Keep every directory handle in the chain open until the operation ends.
  * Omitting FILE_SHARE_DELETE on these handles prevents ancestors from being
  * renamed or replaced while a descendant handle is in use. */
-#define VFS_WIN_DIR_CACHE_MAX 1024
-
-typedef struct {
-    char guest_path[600];
-    HANDLE handle;
-    DWORD volume;
-} WinDirCacheEntry;
-
-static WinDirCacheEntry win_dir_cache[VFS_WIN_DIR_CACHE_MAX];
-static size_t win_dir_cache_count;
-static SRWLOCK win_dir_cache_lock = SRWLOCK_INIT;
-
 typedef struct {
     HANDLE handles[66];
     size_t count;
