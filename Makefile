@@ -121,7 +121,7 @@ REV := $(if $(REV),$(REV)$(if $(shell git status --porcelain --untracked-files=n
 REV_TIME := $(or $(shell git log -1 --format=%ct 2>/dev/null),0)
 VERSION_H := $(BUILD)/version.h
 
-.PHONY: all recomp run clean clean-gen tcc shaders dist test test-vfs test-json FORCE
+.PHONY: all recomp run clean clean-gen tcc shaders dist test test-vfs test-json test-sha256 FORCE
 all: $(RECOMP)
 	@$(MAKE) --no-print-directory $(GEN_STAMP)
 	@$(MAKE) --no-print-directory $(BIN) $(SDL_DLL)
@@ -274,9 +274,18 @@ $(TEST_VFS_SYMLINK): tests/vfs_symlink.c runtime/vfs.c
 
 # Strict JSON parser regression tests; independent of the runtime and SDL.
 TEST_JSON := $(BUILD)/tests/json_parser
-test: test-vfs test-json
+test: test-vfs test-json test-sha256
 test-json: $(TEST_JSON)
 	$(TEST_JSON)
+
+# Shared SHA-256 implementation and streaming file hashing tests.
+TEST_SHA256 := $(BUILD)/tests/sha256
+test-sha256: $(TEST_SHA256)
+	$(TEST_SHA256)
+
+$(TEST_SHA256): tests/sha256.c common/sha256.c common/sha256.h
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(WARN) -o $@ tests/sha256.c common/sha256.c
 
 $(TEST_JSON): tests/json_parser.c recomp/json.c
 	@mkdir -p $(dir $@)
