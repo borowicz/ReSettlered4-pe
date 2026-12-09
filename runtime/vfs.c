@@ -131,6 +131,8 @@ bool vfs_lookup_game(const char *guest, char *host, size_t n)
            match_path(opt.game_dir, rel, host, n);
 }
 
+static bool wild_match(const char *pattern, const char *name);
+
 #ifndef _WIN32
 
 /* Find an existing child with the guest's case-insensitive spelling. Refuse
@@ -332,12 +334,15 @@ static int open_user_file(const char *guest, int flags, mode_t mode,
         return -1;
 
     struct stat st;
-    if (fstat(fd, &st) || !S_ISREG(st.st_mode)) {
+    if (fstat(fd, &st)) {
         saved = errno;
-        if (!saved || !S_ISREG(st.st_mode))
-            saved = EACCES;
         close(fd);
         errno = saved;
+        return -1;
+    }
+    if (!S_ISREG(st.st_mode)) {
+        close(fd);
+        errno = EACCES;
         return -1;
     }
     return fd;
