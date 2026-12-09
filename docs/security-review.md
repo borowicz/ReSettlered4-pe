@@ -176,15 +176,15 @@ The link check and later filesystem operation are separate path-based operations
 ### F-09 — VFS copy-up ignores partial I/O failures
 
 **Severity:** Medium (data integrity)  
-**Status:** Core fix merged in PR #2; fault-injection coverage remains open.
+**Status:** Core fix merged in PR #2; POSIX fault-injection coverage added in PR #8, execution pending.
 
 `vfs_copy_up()` now writes to an exclusively created temporary file beside the destination, checks every read/write and stream error, checks flush/close results, and publishes only after a complete copy. Failed copies remove the temporary file and do not truncate an existing user-layer file. A later descriptor-relative POSIX implementation uses `openat`/no-follow operations and no-replace publication.
 
 Regression cases cover binary copy, preservation of an existing override, missing source behavior and failed-copy cleanup. PR #8 adds a separate POSIX harness that injects short writes, `ENOSPC`, read errors, `fsync` failure and delayed output `close` failure. The harness is wired into `make test`; it has not been executed in this environment, and the repository still exposes no CI run.
 
 **Remaining remediation**
-- Add injectable I/O wrappers or a test filesystem that deterministically simulates short writes, disk-full, read errors and close failures.
-- Verify cleanup and preservation of the last known-good file under each injected failure.
+- Run the new fault-injection target on Linux and macOS and capture the results.
+- Keep Windows copy-up/reparse-point handling as a separate platform-specific remediation.
 
 ## Supply-chain and platform notes
 
