@@ -890,6 +890,9 @@ bool inno_fuzz_parse_bytes(const uint8_t *bytes, size_t length)
 {
     if ((!bytes && length) || length > INNO_MAX_FUZZ_INPUT)
         return false;
+    static const uint8_t empty_input = 0;
+    if (!bytes)
+        bytes = &empty_input;
 
     SDL_IOStream *stream = SDL_IOFromConstMem(bytes, length);
     if (!stream)
