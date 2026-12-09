@@ -1526,18 +1526,10 @@ bool vfs_mkdir(const char *guest)
         return false;
     }
 
-    HANDLE directory = win_open_directory_component(win_parent_current(&parent),
-                                                     name, parent.volume);
-    if (directory == INVALID_HANDLE_VALUE && errno == ENOENT) {
-        directory = win_create_directory_component(win_parent_current(&parent),
-                                                    name, parent.volume);
-        if (directory == INVALID_HANDLE_VALUE && errno == EEXIST)
-            directory = win_open_directory_component(win_parent_current(&parent),
-                                                      name, parent.volume);
-    }
+    HANDLE directory = win_cache_directory(win_parent_current(&parent), name,
+                                           parent.full_path, true,
+                                           parent.volume);
     bool ok = directory != INVALID_HANDLE_VALUE;
-    if (ok)
-        CloseHandle(directory);
     win_parent_close(&parent);
     return ok;
 }
