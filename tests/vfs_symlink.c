@@ -169,6 +169,13 @@ int main(void)
           "directory enumeration excludes user links but retains the game-layer entry");
     free_names(names, count);
 
+    char **linked_names = NULL, linked_dir[600];
+    size_t linked_count = vfs_find("C:\\Settlers4\\parent\\*.*",
+                                   &linked_names, linked_dir, sizeof linked_dir);
+    check(!has_name(linked_names, linked_count, "leaf.txt"),
+          "enumeration below a rejected user symlink does not fall back to game data");
+    free_names(linked_names, linked_count);
+
     check(vfs_delete("C:\\Settlers4\\safe\\nested\\file.txt"),
           "delete removes a normal user-layer file");
     check(unlink(target) == 0, "remove protected target");

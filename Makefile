@@ -278,9 +278,34 @@ $(TEST_VFS_COPY_UP_FAULTS): tests/vfs_copy_up_faults.c runtime/vfs.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $(WARN) -o $@ $<
 
+# Windows-only handle-relative VFS tests: no game or SDL dependency.
+.PHONY: test-windows-vfs
+ifeq ($(WINDOWS),1)
+TEST_VFS_WINDOWS := $(BUILD)/tests/vfs_windows_reparse$(EXE)
+test-windows-vfs: $(TEST_VFS_WINDOWS)
+	$(TEST_VFS_WINDOWS)
+
+$(TEST_VFS_WINDOWS): tests/vfs_windows_reparse.c runtime/vfs.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(WARN) -o $@ $<
+else
+test-windows-vfs:
+	@echo "test-windows-vfs requires a MinGW-w64 compiler" >&2
+	@exit 1
+endif
+
 # Strict JSON parser regression tests; independent of the runtime and SDL.
 TEST_JSON := $(BUILD)/tests/json_parser
-test: test-vfs test-json test-sha256
+test: test-vfs test-json test-sha256 test-inno-paths
+.PHONY: test-inno-paths
+TEST_INNO_PATHS := $(BUILD)/tests/inno_paths
+test-inno-paths: $(TEST_INNO_PATHS)
+	$(TEST_INNO_PATHS)
+
+$(TEST_INNO_PATHS): tests/inno_paths.c runtime/inno.c runtime/inno.h third_party/lzma/LzmaDec.c $(wildcard third_party/tinf/*.c)
+	@mkdir -p $(dir $@)
+	$(CC) $(filter-out -MMD -MP,$(CFLAGS)) $(WARN) $(SDL_CFLAGS) -DINNO_TESTING=1 -Iruntime -o $@ tests/inno_paths.c runtime/inno.c third_party/lzma/LzmaDec.c $(wildcard third_party/tinf/*.c) $(SDL_LIBS) -lm
+
 test-json: $(TEST_JSON)
 	$(TEST_JSON)
 
@@ -318,6 +343,27 @@ inno-fuzz-smoke: $(INNO_FUZZER)
 		-max_len=4194304 -dict=tests/inno.dict -seed=20261209 \
 		-print_final_stats=1 $(BUILD)/inno-corpus
 
+# LibFuzzer target for the production JSON parser. The parser's own bounds
+# remain authoritative; the harness caps individual test inputs at 1 MiB.
+.PHONY: json-fuzz json-fuzz-smoke
+JSON_FUZZER := $(BUILD)/fuzz/json_parser
+JSON_FUZZ_FLAGS := -O1 -g -std=gnu11 -fno-omit-frame-pointer -fno-sanitize-recover=all
+JSON_FUZZ_SANITIZERS := -fsanitize=fuzzer,address,undefined
+
+json-fuzz: $(JSON_FUZZER)
+
+json-fuzz-smoke: $(JSON_FUZZER)
+	@mkdir -p $(BUILD)/json-corpus
+	@printf '%s' '{"enabled":true,"items":[1,2,3],"label":"hello"}' > $(BUILD)/json-corpus/valid-object
+	@printf '%s' '"\uD83D\uDE80"' > $(BUILD)/json-corpus/unicode-surrogate
+	@printf '%s' '{"broken":[1,2,}' > $(BUILD)/json-corpus/trailing-comma
+	@printf '%s' '"\uD800"' > $(BUILD)/json-corpus/unpaired-surrogate
+	$(JSON_FUZZER) -max_total_time=20 -timeout=2 -rss_limit_mb=1024 \
+		-max_len=1048576 -seed=20261209 -print_final_stats=1 $(BUILD)/json-corpus
+
+$(JSON_FUZZER): tests/fuzz_json.c recomp/json.c recomp/recomp.h common/pe.h common/sha256.h
+	@mkdir -p $(dir $@)
+	$(FUZZ_CC) $(JSON_FUZZ_FLAGS) $(JSON_FUZZ_SANITIZERS) -Irecomp -Icommon -o $@ tests/fuzz_json.c recomp/json.c
 $(INNO_FUZZER): $(INNO_FUZZ_SRCS) runtime/inno.h tests/inno.dict $(wildcard third_party/lzma/*.h) $(wildcard third_party/tinf/*.h)
 	@mkdir -p $(dir $@)
 	$(FUZZ_CC) $(INNO_FUZZ_FLAGS) $(INNO_FUZZ_SANITIZERS) $(INNO_FUZZ_LIMITS) \
