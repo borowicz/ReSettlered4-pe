@@ -2,15 +2,15 @@
 
 ## Scope and evidence
 
-This is a second-pass source and workflow review of the ReSettlered4 fork after remediation work merged into dev through PR #10 and subsequent proposals in PRs #11–#15.
+This is a second-pass source and workflow review of the ReSettlered4 fork after remediation work merged into `dev` through PR #15.
 
 - Repository: borowicz/ReSettlered4-pe
-- Reviewed dev baseline: 084f9d62fee73f3fcd7a54537684f163aa8f7f39
+- Reviewed dev baseline: db5e54fc7b2daf57cfd5752e676b8c735444632d
 - Prior upstream baseline recorded by the first review: 513ff52a20412465a9a4c9a75b1f14ae6e5d1855 (v1.0.3)
 - Review date: 2026-12-09
 - Review type: static source review, targeted PR diff review and GitHub Actions workflow/status inspection.
 
-This is not a penetration test or release certification. No release binary was executed or disassembled, no network capture was taken, and the proposed Windows code and new test targets were not compiled or executed in this authoring environment. GitHub Actions was queried for the current PR head commits; no workflow runs were returned for PRs #11–#15. The Build workflow itself was confirmed active and its definition includes a pull_request trigger, but a configured trigger is not evidence that a job passed.
+This is not a penetration test or release certification. No release binary was executed or disassembled, no network capture was taken, and the Windows implementation and new test targets were not compiled or executed in this authoring environment. The repository's `.github/workflows/build.yml` now has `on: {}`: it defines no automatic or manual event triggers. The GitHub Actions API still reports the workflow object as `active`, and the repository's Actions run list returned zero runs at review time. No successful workflow, platform build, sanitizer run or fuzz run is claimed.
 
 ## Executive status
 
@@ -19,12 +19,12 @@ This is not a penetration test or release certification. No release binary was e
 | F-01 Updater authenticity | **Partial** | PR #7 verifies the asset digest from GitHub Release metadata. Independent publisher signature remains open. |
 | F-02 Discord Rich Presence | **Source fix merged** | PR #5 makes Rich Presence opt-in/default OFF. Clean-install and disable behavior still need platform verification. |
 | F-03 macOS signing | **Open** | Release packaging still uses ad-hoc signing; Developer ID, Hardened Runtime and notarization are not implemented. |
-| F-04 Writable VFS confinement | **POSIX fix merged; Windows proposed** | PR #4 is merged. Windows handle-relative implementation/tests are in Draft PR #11; no Windows build or test result exists. |
-| F-05 JSON parser | **Parser fix merged; fuzzing proposed** | PR #3 is merged. Draft PR #12 adds a no-write LibFuzzer + ASan/UBSan smoke target; it has not run. |
-| F-06 Inno Setup parser/extraction | **Parser hardening merged; path guard proposed; output race open** | PR #10 is merged. Draft PR #15 adds Windows archive-name validation. Actual extraction still writes using path-based SDL APIs. |
+| F-04 Writable VFS confinement | **POSIX and Windows source fixes merged; validation pending** | PRs #4 and #11 are merged. Windows compile/test and POSIX platform runs have not been performed. |
+| F-05 JSON parser | **Parser fix and fuzz harness merged; fuzzing pending** | PRs #3 and #12 are merged. The LibFuzzer + ASan/UBSan target has not been executed. |
+| F-06 Inno Setup parser/extraction | **Parser hardening and path guard merged; output race open** | PRs #10 and #15 are merged. Actual extraction still writes using path-based SDL APIs; the staging-root TOCTOU boundary remains open. |
 | F-07 RecompLauncher filesystem TOCTOU | **Open** | is_link() and later path-based copy/delete/enumeration are separate operations. Handle-relative implementation and adversarial race tests are missing. |
-| F-08 CI/release supply chain | **Partial; provenance proposed** | PR #6 pins Actions and selected downloads. Draft PR #13 adds SBOM/checksum/attestation generation. Package-manager inputs remain rolling. |
-| F-09 VFS copy-up I/O | **Core fix and tests merged; execution unverified** | PRs #2 and #8. Draft PR #14 adds macOS execution of the security regression suite; no workflow result exists. |
+| F-08 CI/release supply chain | **Partial; SBOM/provenance workflow code merged, not executed** | PRs #6 and #13 are merged. No SBOM or attestation has been generated or verified; package-manager inputs remain rolling. |
+| F-09 VFS copy-up I/O | **Core fix and tests merged; execution unverified** | PRs #2, #8 and #14 are merged. `make test` is wired into the macOS workflow, but all workflow triggers are disabled and no platform test result exists. |
 
 ## Finding details
 
@@ -79,7 +79,7 @@ This requires the project's Apple Developer signing identity and notarization cr
 
 PR #4 moves POSIX user-data operations to descriptor-relative traversal with no-follow semantics. PR #8 adds deterministic copy-up fault-injection cases.
 
-Draft PR #11 replaces the Windows writable user-data pathname flow with component-by-component NtCreateFile opens relative to validated directory handles. It rejects reparse points, cross-volume descendants and regular files with multiple hard links; it adds a mandatory NTFS junction fixture and optional symlink fixtures. The branch also changes first-use NtCreateFile lookup to INIT_ONCE and adds a concurrent initialization test. It also makes directory enumeration fall back to the game layer only on a genuine ENOENT, with regression cases proving that a rejected symlink/junction directory does not expose a same-path game listing.
+PR #11 replaces the Windows writable user-data pathname flow with component-by-component NtCreateFile opens relative to validated directory handles. It rejects reparse points, cross-volume descendants and regular files with multiple hard links; it adds a mandatory NTFS junction fixture and optional symlink fixtures. The branch also changes first-use NtCreateFile lookup to INIT_ONCE and adds a concurrent initialization test. It also makes directory enumeration fall back to the game layer only on a genuine ENOENT, with regression cases proving that a rejected symlink/junction directory does not expose a same-path game listing.
 
 Important boundaries:
 - The configured Windows user-data root's parent path remains a trusted host-configuration boundary; the final configured root component is checked for reparse status.
@@ -100,7 +100,7 @@ Important boundaries:
 
 PR #3 adds a length-aware parser, caps input/document size, decoded strings, node count and nesting depth; validates JSON grammar, UTF-8 and Unicode escapes; rejects malformed surrogate pairs and trailing root data; and adds regression tests.
 
-Draft PR #12 adds a no-I/O LibFuzzer harness for the production json_parse_n() parser and a Linux x86_64 ASan/UBSan smoke run with valid and malformed seeds. The harness frees parsed trees and does not access the filesystem.
+PR #12 adds a no-I/O LibFuzzer harness for the production json_parse_n() parser and a Linux x86_64 ASan/UBSan smoke run with valid and malformed seeds. The harness frees parsed trees and does not access the filesystem.
 
 **Remaining work**
 - Obtain a passing Linux CI smoke run and inspect sanitizer output.
@@ -114,7 +114,7 @@ Draft PR #12 adds a no-I/O LibFuzzer harness for the production json_parse_n() p
 
 PR #10 adds checked bounds/arithmetic for PE resources and installer structures, caps resource/decompression sizes and counts, validates UTF-16/GOG metadata, and adds a no-write libFuzzer harness with ASan/UBSan, dictionary and synthetic positive/negative corpus.
 
-Draft PR #15 strengthens the Windows archive path-component validator. It rejects DOS device aliases (including COM/LPT superscript 1, 2 and 3), Win32-invalid/control characters, trailing dots/spaces, and preserves rejection of absolute paths, dot segments, colon and oversized paths. It wires deterministic tests into make test and the Windows workflow.
+PR #15 strengthens the Windows archive path-component validator. It rejects DOS device aliases (including COM/LPT superscript 1, 2 and 3), Win32-invalid/control characters, trailing dots/spaces, and preserves rejection of absolute paths, dot segments, colon and oversized paths. It wires deterministic tests into make test and the Windows workflow.
 
 **Remaining filesystem boundary**
 - The actual extraction path still assembles a host output pathname and calls SDL_CreateDirectory() and SDL_IOFromFile(..., "wb").
@@ -151,7 +151,7 @@ The setup lock is also opened by path: POSIX uses open(O_CREAT) without O_NOFOLL
 
 PR #6 pins GitHub Actions to full commit SHAs, disables persisted checkout credentials in relevant jobs, restricts default workflow token permissions, and pins/checksums selected downloaded build tools.
 
-Draft PR #13 adds SPDX SBOM generation, SHA256SUMS and GitHub/Sigstore attestations for packages, SBOM and checksums, using full-SHA-pinned actions and granting attestation permissions only to the release job. It also adds a non-publishing workflow_dispatch validation path so the metadata/attestation steps can be tested without creating a GitHub Release.
+PR #13 adds SPDX SBOM generation, SHA256SUMS and GitHub/Sigstore attestations for packages, SBOM and checksums, using full-SHA-pinned actions and granting attestation permissions only to the release job. It also adds a non-publishing workflow_dispatch validation path so the metadata/attestation steps can be tested without creating a GitHub Release.
 
 **Remaining work**
 - Run the non-publishing validate_release workflow_dispatch path, verify SBOM/checksum artifacts and attestations, then verify the normal tag-based release path before enabling production publication.
@@ -166,30 +166,30 @@ Draft PR #13 adds SPDX SBOM generation, SHA256SUMS and GitHub/Sigstore attestati
 
 PR #2 changes copy-up to a checked temporary-file flow and publishes only after successful copy completion. PR #8 adds deterministic failure injection for short writes, read errors, ENOSPC, fsync failure and delayed close failure.
 
-Draft PR #14 adds make test to both macOS architecture jobs. The Linux workflow already runs the regression suite. No current Actions run was returned for the relevant PR heads, so test execution is not confirmed.
+PR #14 adds make test to both macOS architecture jobs. The Linux workflow already runs the regression suite. No current Actions run was returned for the relevant PR heads, so test execution is not confirmed.
 
 **Remaining work**
 - Obtain passing Linux and macOS test runs.
 - Keep Windows copy-up/reparse handling covered by PR #11's Windows tests and add failure injection where possible.
 - Verify preservation of an existing override on every injected failure.
 
-## Current remediation PRs
+## Integrated remediation PRs
 
-All PRs below are open Drafts; none is considered validated or merged as part of this re-audit.
+PRs #11–#15 have been merged into `dev` as code, test-target and workflow-definition changes. This table records integration status, not validation:
 
 | PR | Scope | Validation state |
 |---|---|---|
-| [#11 Windows VFS handle-relative confinement](https://github.com/borowicz/ReSettlered4-pe/pull/11) | Windows no-reparse user-data VFS and regression tests | No Windows workflow run; uncompiled here |
-| [#12 JSON LibFuzzer + ASan/UBSan](https://github.com/borowicz/ReSettlered4-pe/pull/12) | Parser fuzz harness and Linux smoke target | No workflow run |
-| [#13 SBOM + release provenance](https://github.com/borowicz/ReSettlered4-pe/pull/13) | SPDX inventory, checksums and Sigstore attestations | No release workflow run |
-| [#14 macOS security regression tests](https://github.com/borowicz/ReSettlered4-pe/pull/14) | Execute make test on macOS ARM64 and Intel | No workflow run |
-| [#15 Windows Inno archive path validation](https://github.com/borowicz/ReSettlered4-pe/pull/15) | Reserved path/device-name rejection and deterministic tests | No Linux/Windows workflow run |
+| [#11 Windows VFS handle-relative confinement](https://github.com/borowicz/ReSettlered4-pe/pull/11) | Windows no-reparse user-data VFS and regression tests | Merged; Windows build/test still pending |
+| [#12 JSON LibFuzzer + ASan/UBSan](https://github.com/borowicz/ReSettlered4-pe/pull/12) | Parser fuzz harness and bounded smoke target | Merged; local fuzz run pending |
+| [#13 SBOM + release provenance](https://github.com/borowicz/ReSettlered4-pe/pull/13) | SPDX inventory, checksums and Sigstore attestations | Merged; no SBOM or attestations generated |
+| [#14 macOS security regression tests](https://github.com/borowicz/ReSettlered4-pe/pull/14) | Execute `make test` on macOS ARM64 and Intel | Merged; macOS test run pending |
+| [#15 Windows Inno archive path validation](https://github.com/borowicz/ReSettlered4-pe/pull/15) | Reserved path/device-name rejection and deterministic tests | Merged; tests pending; extraction TOCTOU remains |
 
-The Build workflow was observed as active and defines a pull_request trigger. Nevertheless, the GitHub Actions query returned zero workflow runs for the PR head commits checked on 2026-12-09. Until the workflow is started and reports results, the test status remains **not run**, not PASS and not FAIL.
+The Build workflow definition has `on: {}` and therefore no configured event triggers. The GitHub Actions workflow object still reports `state=active`; it was not switched to the separate Disabled state in Actions settings. The Actions runs API returned zero workflow runs at review time. No compilation, test, fuzz or provenance result is claimed.
 
 ## Prioritized closure plan
 
-1. **Run and fix CI first.** Obtain Windows VFS tests/build, Linux/macOS make test, JSON and Inno fuzz smoke, and macOS architecture test results. Resolve every compile/test failure before merging the respective PR.
+1. **Run local validation first.** On Windows run `make test-windows-vfs` (the NTFS junction case must pass) and a normal Windows build; on macOS run `make test` and both supported builds; on Linux run `make test`, `make json-fuzz-smoke` and `make inno-fuzz-smoke`. Capture exact toolchain, commands and results before marking findings validated.
 2. **Close filesystem race boundaries.** Implement handle-relative RecompLauncher copy/delete/lock operations and handle-relative Inno extraction; add deterministic race and recovery tests. These are the most important unresolved filesystem issues.
 3. **Authenticate updates independently.** Add a signed Ed25519 manifest and application-side verification; protect signing keys outside normal CI.
 4. **Complete Apple distribution trust.** Implement Developer ID, Hardened Runtime and notarization using project-controlled Apple credentials.
@@ -197,6 +197,6 @@ The Build workflow was observed as active and defines a pull_request trigger. Ne
 
 ## Conclusion
 
-The original work produced meaningful source-level remediations, but it did not close every finding. The POSIX VFS path and copy-up logic, JSON parser bounds/Unicode validation, Inno parser bounds hardening, Rich Presence default and selected supply-chain controls are implemented in merged PRs. Windows VFS, JSON fuzzing, release attestations, macOS regression execution and Windows archive-path validation now have dedicated Draft PRs. They must not be treated as completed until their respective CI or platform validation succeeds.
+The original work and PRs #11–#15 now provide merged source-level remediations for POSIX and Windows VFS confinement, JSON fuzz coverage, Inno path-component validation, macOS regression wiring, and release SBOM/provenance generation. These code changes are integrated into `dev`, but test/build/fuzz/attestation execution remains unverified because GitHub Actions has no configured event triggers and no local platform runs were performed during this review. Merging is not equivalent to validation or security certification.
 
 F-01 publisher authenticity, F-03 macOS Developer ID/notarization, F-06 handle-relative installer extraction and F-07 RecompLauncher TOCTOU remain open.
