@@ -477,10 +477,6 @@ int main(void)
     remove_directory_if_present(game_dir);
     remove_file_if_present(game_junction_victim);
     remove_directory_if_present(game_junction);
-    remove_file_if_present(victim);
-    remove_file_if_present(secret);
-    remove_file_if_present(hard_target);
-    remove_file_if_present(hardlink);
     if (file_symlink)
         remove_file_if_present(file_link);
     if (hidden_file_symlink)
@@ -489,6 +485,10 @@ int main(void)
         remove_directory_if_present(dir_link);
     if (hidden_directory_symlink)
         remove_directory_if_present(hidden_dir);
+    remove_file_if_present(hardlink);
+    remove_file_if_present(victim);
+    remove_file_if_present(secret);
+    remove_file_if_present(hard_target);
     remove_directory_if_present(junction);
     remove_directory_if_present(outside);
     remove_directory_if_present(user);
