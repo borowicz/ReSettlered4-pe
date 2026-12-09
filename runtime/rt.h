@@ -147,22 +147,30 @@ uint32_t module_load_library(const char *name);
 bool module_is_loaded(uint32_t base);
 _Noreturn void run_entry(void);
 
-/* vfs.c: guest paths to host paths */
+/* vfs.c: guest filesystem access */
+typedef enum {
+    VFS_OPEN_READ,       /* user layer first, then read-only game layer */
+    VFS_OPEN_UPDATE,     /* existing user-layer file, read/write */
+    VFS_OPEN_WRITE,      /* create/truncate in user layer */
+    VFS_OPEN_NEW         /* create exclusively in user layer */
+} VfsOpenMode;
+typedef struct {
+    bool is_dir;
+    uint64_t size;
+    int64_t mtime;
+} VfsInfo;
 const char *vfs_cwd(void);
-/* the host file for a guest path: user folder first, then game folder */
-bool vfs_lookup(const char *guest, char *host, size_t n);
-/* the same in the game folder only, past what the user folder holds */
+/* Returns an owned host fd, or -1. User-layer paths are resolved without following links. */
+int vfs_open(const char *guest, VfsOpenMode mode);
+bool vfs_info(const char *guest, VfsInfo *info);
+/* Path helper for immutable files shipped in the game folder only. */
 bool vfs_lookup_game(const char *guest, char *host, size_t n);
-/* where a guest path is written: always the user folder; false without one
- * or outside the game's root */
-bool vfs_write_path(const char *guest, char *host, size_t n);
 uint32_t vfs_attributes(const char *guest);
 bool vfs_chdir(const char *guest);
-/* names in the directory of a wildcard pattern, user and game folder
- * merged; the directory part of the pattern goes to guest_dir */
+/* names in the directory of a wildcard pattern, user and game folder merged */
 size_t vfs_find(const char *guest_pattern, char ***names, char *guest_dir, size_t dirn);
-/* before writing: copy a game file into the user folder; host is the copy */
-bool vfs_copy_up(const char *guest, char *host, size_t n);
+/* Copy the game-layer file into the user layer without following user-layer links. */
+bool vfs_copy_up(const char *guest);
 bool vfs_mkdir(const char *guest);
 bool vfs_delete(const char *guest);
 
