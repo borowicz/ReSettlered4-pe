@@ -121,7 +121,7 @@ REV := $(if $(REV),$(REV)$(if $(shell git status --porcelain --untracked-files=n
 REV_TIME := $(or $(shell git log -1 --format=%ct 2>/dev/null),0)
 VERSION_H := $(BUILD)/version.h
 
-.PHONY: all recomp run clean clean-gen tcc shaders dist FORCE
+.PHONY: all recomp run clean clean-gen tcc shaders dist test-vfs FORCE
 all: $(RECOMP)
 	@$(MAKE) --no-print-directory $(GEN_STAMP)
 	@$(MAKE) --no-print-directory $(BIN) $(SDL_DLL)
@@ -256,6 +256,16 @@ $(TCC_STAMP): $(TCC_FILES)
 
 run: all
 	$(BIN) -g $(GAME)
+
+# Standalone host-side filesystem tests; no SDL or game installation required.
+TEST_VFS := $(BUILD)/tests/vfs_copy_up
+test-vfs: $(TEST_VFS)
+	$(TEST_VFS)
+
+$(TEST_VFS): tests/vfs_copy_up.c runtime/vfs.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(WARN) -o $@ $<
+
 
 # the GPU shaders for every backend, into runtime/gpu_shaders.h (committed);
 # needs glslc, spirv-cross and the Windows SDK's fxc

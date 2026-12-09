@@ -8,6 +8,13 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
+#ifdef _WIN32
+#include <process.h>
+#define VFS_GETPID _getpid
+#else
+#include <unistd.h>
+#define VFS_GETPID getpid
+#endif
 
 #include "rt.h"
 
@@ -221,24 +228,84 @@ size_t vfs_find(const char *guest_pattern, char ***names, char *guest_dir, size_
     return n;
 }
 
+/* Create the copy-up temporary beside the destination, without ever
+ * truncating an existing file. The exclusive mode also avoids collisions
+ * between simultaneous copy-up operations in this process. */
+static FILE *open_copy_up_temp(const char *host, char *temp, size_t n)
+{
+    for (unsigned attempt = 0; attempt < 100; attempt++) {
+        int len = snprintf(temp, n, "%s.copy-up.%lu.%u", host,
+                           (unsigned long)VFS_GETPID(), attempt);
+        if (len < 0 || (size_t)len >= n) {
+            errno = ENAMETOOLONG;
+            return NULL;
+        }
+        FILE *out = fopen(temp, "wbx");
+        if (out)
+            return out;
+        if (errno != EEXIST)
+            return NULL;
+    }
+    errno = EEXIST;
+    return NULL;
+}
+
 bool vfs_copy_up(const char *guest, char *host, size_t n)
 {
-    char src[700];
+    char src[700], temp[800];
     if (!vfs_write_path(guest, host, n))
         return false;
+
     struct stat st;
-    if (!stat(host, &st) || !vfs_lookup(guest, src, sizeof src) || !strcmp(src, host))
+    if (!stat(host, &st))
         return true;
-    FILE *in = fopen(src, "rb"), *out = in ? fopen(host, "wb") : NULL;
-    char buf[65536];
-    size_t got;
-    while (in && out && (got = fread(buf, 1, sizeof buf, in)) > 0)
-        fwrite(buf, 1, got, out);
-    if (in)
+    if (errno != ENOENT)
+        return false;
+
+    /* A file not present in the game layer is a new file, not a failed copy. */
+    if (!vfs_lookup(guest, src, sizeof src) || !strcmp(src, host))
+        return true;
+
+    FILE *in = fopen(src, "rb");
+    if (!in)
+        return false;
+    FILE *out = open_copy_up_temp(host, temp, sizeof temp);
+    if (!out) {
         fclose(in);
-    if (out)
-        fclose(out);
-    return out != NULL;
+        return false;
+    }
+
+    bool ok = true;
+    char buf[65536];
+    for (;;) {
+        size_t got = fread(buf, 1, sizeof buf, in);
+        if (got && fwrite(buf, 1, got, out) != got) {
+            ok = false;
+            break;
+        }
+        if (ferror(in)) {
+            ok = false;
+            break;
+        }
+        if (feof(in))
+            break;
+        if (!got) {
+            ok = false;
+            break;
+        }
+    }
+
+    if (fflush(out))
+        ok = false;
+    if (fclose(in))
+        ok = false;
+    if (fclose(out))
+        ok = false;
+    if (ok && rename(temp, host))
+        ok = false;
+    if (!ok)
+        remove(temp);
+    return ok;
 }
 
 bool vfs_mkdir(const char *guest)
