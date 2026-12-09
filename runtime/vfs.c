@@ -1003,7 +1003,7 @@ static bool win_check_handle(HANDLE handle, DWORD volume, int directory_mode,
         errno = ELOOP;
         return false;
     }
-    if (volume && info->dwVolumeSerialNumber != volume) {
+    if (info->dwVolumeSerialNumber != volume) {
         errno = EXDEV;
         return false;
     }
@@ -1244,7 +1244,7 @@ static bool win_open_user_directory(const char *guest, WinUserParent *directory)
 static HANDLE win_open_user_object(const char *guest, bool create_dirs,
                                    bool create_file, bool exclusive,
                                    ACCESS_MASK access, bool allow_directory,
-                                   bool truncate)
+                                   bool truncate, DWORD *volume_out)
 {
     WinUserParent parent;
     if (!win_open_user_parent(guest, create_dirs, &parent))
@@ -1255,8 +1255,12 @@ static HANDLE win_open_user_object(const char *guest, bool create_dirs,
         HANDLE duplicate = INVALID_HANDLE_VALUE;
         if (allow_directory &&
             DuplicateHandle(GetCurrentProcess(), directory, GetCurrentProcess(),
-                            &duplicate, 0, FALSE, DUPLICATE_SAME_ACCESS))
-            return (win_parent_close(&parent), duplicate);
+                            &duplicate, 0, FALSE, DUPLICATE_SAME_ACCESS)) {
+            if (volume_out)
+                *volume_out = parent.volume;
+            win_parent_close(&parent);
+            return duplicate;
+        }
         win_parent_close(&parent);
         errno = EISDIR;
         return INVALID_HANDLE_VALUE;
@@ -1302,6 +1306,8 @@ static HANDLE win_open_user_object(const char *guest, bool create_dirs,
         }
     }
 
+    if (file != INVALID_HANDLE_VALUE && volume_out)
+        *volume_out = parent.volume;
     win_parent_close(&parent);
     return file;
 }
@@ -1344,7 +1350,7 @@ int vfs_open(const char *guest, VfsOpenMode mode)
     if (mode == VFS_OPEN_READ) {
         if (opt.user_dir) {
             handle = win_open_user_object(guest, false, false, false,
-                                          access, false, false);
+                                          access, false, false, NULL);
             if (handle != INVALID_HANDLE_VALUE)
                 return win_fd_from_handle(handle, flags);
             if (errno != ENOENT)
@@ -1368,7 +1374,7 @@ int vfs_open(const char *guest, VfsOpenMode mode)
     bool exclusive = mode == VFS_OPEN_NEW;
     bool truncate = mode == VFS_OPEN_WRITE;
     handle = win_open_user_object(guest, create_dirs, create_file, exclusive,
-                                  access, false, truncate);
+                                  access, false, truncate, NULL);
     return handle == INVALID_HANDLE_VALUE ? -1 : win_fd_from_handle(handle, flags);
 }
 
@@ -1397,11 +1403,9 @@ bool vfs_info(const char *guest, VfsInfo *info)
     if (opt.user_dir) {
         DWORD volume = 0;
         HANDLE handle = win_open_user_object(guest, false, false, false,
-                                              FILE_READ_ATTRIBUTES, true, false);
+                                              FILE_READ_ATTRIBUTES, true, false, &volume);
         if (handle != INVALID_HANDLE_VALUE) {
-            /* The root's volume was checked during the relative open. */
-            BY_HANDLE_FILE_INFORMATION st;
-            bool ok = win_info_from_handle(handle, 0, info);
+            bool ok = win_info_from_handle(handle, volume, info);
             CloseHandle(handle);
             return ok;
         }
@@ -1525,7 +1529,7 @@ bool vfs_copy_up(const char *guest)
     }
 
     HANDLE existing = win_open_user_object(guest, false, false, false,
-                                           FILE_READ_ATTRIBUTES, false, false);
+                                           FILE_READ_ATTRIBUTES, false, false, NULL);
     if (existing != INVALID_HANDLE_VALUE) {
         CloseHandle(existing);
         return true;
