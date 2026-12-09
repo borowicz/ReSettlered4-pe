@@ -23,6 +23,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdint.h>
+#include <limits.h>
 
 #include <SDL3/SDL.h>
 
@@ -32,6 +34,7 @@
 #endif
 
 #include "../recomp/recomp.h"
+#include "../common/sha256.h"
 #include "rt.h"
 #include "update.h"
 
@@ -56,12 +59,47 @@ static char dir[1100];              /* <data folder>/update/ */
 static char version[96], page[400], err[600];
 static char url[1200], file[1400];
 static long long size;
+static char asset_sha256[65];
 
 static void fail(const char *fmt, const char *arg)
 {
     snprintf(err, sizeof err, fmt, arg ? arg : "");
     rt_log("update: %s", err);
     SDL_SetAtomicInt(&state, UPD_FAILED);
+}
+
+static int hex_value(unsigned char c)
+{
+    if (c >= '0' && c <= '9')
+        return c - '0';
+    if (c >= 'a' && c <= 'f')
+        return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F')
+        return c - 'A' + 10;
+    return -1;
+}
+
+static bool parse_asset_digest(const Json *value, char out[65])
+{
+    if (!value || value->type != J_STR || strlen(value->str) != 71 ||
+        memcmp(value->str, "sha256:", 7))
+        return false;
+    for (size_t i = 0; i < 64; i++) {
+        unsigned char c = (unsigned char)value->str[i + 7];
+        if (hex_value(c) < 0)
+            return false;
+        out[i] = (char)(c >= 'A' && c <= 'F' ? c + ('a' - 'A') : c);
+    }
+    out[64] = 0;
+    return true;
+}
+
+static bool official_asset_url(const char *value)
+{
+    static const char prefix[] =
+        "https://github.com/fthomys/ReSettlered4/releases/download/";
+    return value && !strncmp(value, prefix, sizeof prefix - 1) &&
+           value[sizeof prefix - 1] != 0;
 }
 
 #ifdef LINUX_FOLDERS
@@ -291,20 +329,47 @@ static int SDLCALL check_thread(void *data)
         return 0;
     }
     url[0] = 0;
+    asset_sha256[0] = 0;
     size = 0;
+    unsigned matches = 0;
+    bool malformed_asset = false;
     const char *suffix = asset_suffix();
     size_t suflen = strlen(suffix);
     for (size_t i = 0; assets && assets->type == J_ARR && i < assets->n; i++) {
-        const Json *name = json_get(assets->items[i], "name"), *link = json_get(assets->items[i], "browser_download_url");
+        const Json *asset = assets->items[i];
+        const Json *name = json_get(asset, "name");
         size_t len = name && name->type == J_STR ? strlen(name->str) : 0;
-        /* the name becomes a file in the update folder */
-        if (len && (strpbrk(name->str, "/\\") || strstr(name->str, "..")))
+        if (len <= suflen || strcmp(name->str + len - suflen, suffix))
             continue;
-        if (len > suflen && !strcmp(name->str + len - suflen, suffix) && link && link->type == J_STR) {
-            snprintf(url, sizeof url, "%s", link->str);
-            size = json_int(json_get(assets->items[i], "size"));
-            snprintf(file, sizeof file, "%s%s", dir, name->str);
+
+        matches++;
+        if (matches > 1 || strpbrk(name->str, "/\\") || strstr(name->str, "..")) {
+            malformed_asset = true;
+            continue;
         }
+
+        const Json *link = json_get(asset, "browser_download_url");
+        const Json *asset_size = json_get(asset, "size");
+        const Json *digest = json_get(asset, "digest");
+        char parsed_digest[65];
+        if (!link || link->type != J_STR || !official_asset_url(link->str) ||
+            !asset_size || asset_size->type != J_NUM ||
+            asset_size->num <= 0.0 || asset_size->num > 9007199254740991.0 ||
+            (double)(long long)asset_size->num != asset_size->num ||
+            !parse_asset_digest(digest, parsed_digest)) {
+            malformed_asset = true;
+            continue;
+        }
+
+        size = (long long)asset_size->num;
+        memcpy(asset_sha256, parsed_digest, sizeof asset_sha256);
+        snprintf(url, sizeof url, "%s", link->str);
+        snprintf(file, sizeof file, "%s%s", dir, name->str);
+    }
+    if (malformed_asset) {
+        json_free(j);
+        fail("%s", "the release has missing, duplicate or invalid asset integrity metadata");
+        return 0;
     }
     json_free(j);
     /* the same commit, or one older than this build: nothing to do */
@@ -457,11 +522,18 @@ static int SDLCALL install_thread(void *data)
     (void)data;
     if (!fetch(url, file, false))
         return 0;
-    SDL_PathInfo info;
-    if (size > 0 && (!SDL_GetPathInfo(file, &info) || (long long)info.size != size)) {
-        fail("%s", "the download is incomplete");
+
+    char actual_digest[65];
+    uint64_t downloaded_size = 0;
+    if (!asset_sha256[0] || size <= 0 ||
+        !sha256_file(file, actual_digest, &downloaded_size) ||
+        downloaded_size != (uint64_t)size ||
+        strcmp(actual_digest, asset_sha256)) {
+        SDL_RemovePath(file);
+        fail("%s", "the downloaded update failed its SHA-256 integrity check");
         return 0;
     }
+
     SDL_SetAtomicInt(&state, UPD_INSTALLING);
     rt_log("update: installing %s", version);
     if (install())
