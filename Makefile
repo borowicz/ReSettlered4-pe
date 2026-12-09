@@ -121,7 +121,7 @@ REV := $(if $(REV),$(REV)$(if $(shell git status --porcelain --untracked-files=n
 REV_TIME := $(or $(shell git log -1 --format=%ct 2>/dev/null),0)
 VERSION_H := $(BUILD)/version.h
 
-.PHONY: all recomp run clean clean-gen tcc shaders dist test test-vfs test-windows-vfs test-json test-sha256 inno-fuzz inno-fuzz-smoke FORCE
+.PHONY: all recomp run clean clean-gen tcc shaders dist test test-vfs test-json test-sha256 inno-fuzz inno-fuzz-smoke FORCE
 all: $(RECOMP)
 	@$(MAKE) --no-print-directory $(GEN_STAMP)
 	@$(MAKE) --no-print-directory $(BIN) $(SDL_DLL)
@@ -279,6 +279,7 @@ $(TEST_VFS_COPY_UP_FAULTS): tests/vfs_copy_up_faults.c runtime/vfs.c
 	$(CC) $(CFLAGS) $(WARN) -o $@ $<
 
 # Windows-only handle-relative VFS tests: no game or SDL dependency.
+.PHONY: test-windows-vfs
 ifeq ($(WINDOWS),1)
 TEST_VFS_WINDOWS := $(BUILD)/tests/vfs_windows_reparse$(EXE)
 test-windows-vfs: $(TEST_VFS_WINDOWS)
