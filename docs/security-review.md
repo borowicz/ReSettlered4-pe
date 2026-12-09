@@ -178,9 +178,9 @@ The link check and later filesystem operation are separate path-based operations
 ### F-08 — Build and release supply chain is not fully pinned or attested
 
 **Severity:** Medium  
-**Status:** Partially remediated in PR #6; downloaded build tools, package-manager dependencies and artifact provenance remain open.
+**Status:** Partially remediated in PR #6; package-manager dependencies and artifact provenance remain open.
 
-`.github/workflows/build.yml` now pins all referenced GitHub Actions to full commit SHAs, disables persisted checkout credentials in jobs that do not push, and sets the default workflow token permission to `contents: read`. Release and nightly jobs retain the explicit `contents: write` override needed to publish releases. The workflow still downloads SDL source and AppImage tooling at build time without a verified digest, uses current package-manager dependencies, and does not publish an SBOM or build provenance attestation.
+`.github/workflows/build.yml` now pins all referenced GitHub Actions to full commit SHAs, disables persisted checkout credentials in jobs that do not push, and sets the default workflow token permission to `contents: read`. Release and nightly jobs retain the explicit `contents: write` override needed to publish releases. The SDL 3.4.22 source archive and AppImageTool 1.9.1 binaries are pinned by SHA-256 and verified before use. Homebrew/MSYS2 package inputs remain rolling dependencies, and the workflow does not yet publish an SBOM or build provenance attestation.
 
 **Recommended remediation**
 - Pin third-party Actions to full commit SHAs and update them deliberately.
