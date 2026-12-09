@@ -795,7 +795,7 @@ int vfs_open(const char *guest, VfsOpenMode mode)
     case VFS_OPEN_NEW:
         if (!legacy_write_path(guest, host, sizeof host))
             return -1;
-        flags = _O_WRONLY | _O_CREAT | _O_EXCL | _O_BINARY;
+        flags = _O_RDWR | _O_CREAT | _O_EXCL | _O_BINARY;
         break;
     default:
         errno = EINVAL;
