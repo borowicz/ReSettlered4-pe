@@ -7,7 +7,7 @@
 - **F-03 (macOS code signing):** Developer ID signing and notarization remain open.
 - **F-04 (VFS confinement):** POSIX user-data operations merged in PR #4; Windows handle-relative remediation design is recorded in PR #9, with implementation and Windows tests still open.
 - **F-05 (JSON parser):** bounded parsing and Unicode/grammar validation merged in PR #3; fuzzing remains recommended.
-- **F-06 (Inno Setup parser):** fuzzing and malformed-input validation remain open.
+- **F-06 (Inno Setup parser):** parser bounds hardening and an in-memory ASan/UBSan libFuzzer harness are proposed in PR #10; CI smoke execution and sustained fuzzing remain pending.
 - **F-07 (RecompLauncher filesystem operations):** path-based TOCTOU review and adversarial tests remain open.
 - **F-08 (CI supply chain):** Action pinning, token least privilege and build-tool hashes merged in PR #6; package-manager locking and provenance remain open.
 - **F-09 (VFS copy-up I/O):** checked temporary-file copy-up merged in PR #2.
@@ -26,7 +26,7 @@ The highest-priority remaining concerns are:
 
 1. The updater now checks an asset SHA-256 from GitHub release metadata (PR #7), but there is still no independently signed release manifest or publisher signature.
 2. POSIX writable VFS operations now use directory-relative no-follow access (PR #4); the Windows reparse-point/junction path remains open.
-3. The JSON parser has strict bounds and validation (PR #3), but the Inno Setup parser still needs fuzzing and adversarial validation.
+3. The JSON parser has strict bounds and validation (PR #3). The Inno Setup parser now has additional bounds checks and a no-write ASan/UBSan libFuzzer harness (PR #10); execution and sustained fuzzing remain pending.
 4. macOS packages remain ad-hoc signed rather than Developer ID signed and notarized.
 5. CI action refs and selected downloaded tool inputs are pinned/verified (PR #6); rolling Homebrew/MSYS2 inputs, SBOM and provenance remain open.
 
@@ -127,19 +127,25 @@ Regression tests cover valid values, malformed escapes and numbers, invalid UTF-
 ### F-06 — Inno Setup parser is a large untrusted-input attack surface
 
 **Severity:** High (attack surface; exploitability not established)  
-**Status:** Bounds and path checks exist; systematic fuzzing not evidenced
+**Status:** Partially remediated in PR #10; parser hardening and fuzz harness are added, but no CI fuzz run is verified yet.
 
-`runtime/inno.c` parses PE resources, Inno Setup headers, LZMA blocks, chunk tables, script-call strings and archive paths. It includes meaningful defensive controls: bounded header sizes, a decompression cap, entry-count limits, reader bounds checks, CRC/MD5 checks, rejection of encrypted/unsupported chunks and relative-path validation.
+`runtime/inno.c` parses PE resources, Inno Setup headers, LZMA blocks, chunk tables, GOG script-call strings, data entries and archive paths. PR #10 adds the following source-level protections:
 
-Remaining concerns include arithmetic/bounds validation across PE RVA-to-file-offset mapping and offset additions, allocation/CPU pressure from adversarial but structurally valid metadata, malformed UTF-16 and output-path handling. These should be tested, not assumed exploitable.
+- Every `read_at()` checks the open input size with overflow-safe `offset <= size` and `length <= size - offset` validation, and rejects offsets that cannot be represented by SDL's signed seek type.
+- PE optional-header, section-table and Resource Data Directory ranges are checked using remaining-buffer arithmetic. RVA-to-raw-offset mapping rejects virtual-only tails, checks raw-section coverage and addition overflow; nested resource entries and the final data-entry record must remain within the declared resource directory size.
+- Header block compression flags, stored sizes and CRCs are validated. LZMA dictionary allocation, per-block output, combined header output and total expanded game bytes are capped. Stalled/truncated streams and trailing bytes after the completed LZMA stream are rejected.
+- UTF-16 strings reject odd byte lengths, embedded NUL, unpaired surrogates and oversized fields. GOG script arguments reject truncation; decimal sizes and MD5 fields require strict syntax. File-entry counts, game-file counts and output path lengths are bounded.
+- The parser's fuzz-only entry point uses `SDL_IOFromConstMem`, parses PE/resources/headers/GOG records, inflates selected data parts and verifies both per-part and whole-file MD5 without writing extracted files. This keeps fuzz inputs isolated from the host filesystem.
 
-**Recommended remediation**
-- Fuzz PE/resource parsing, Inno headers, entry/string parsing, LZMA blocks, chunk arithmetic and path generation.
-- Use ASan/UBSan and a checked-in regression corpus.
-- Validate every range with overflow-safe `offset <= file_size` and `length <= file_size - offset` checks.
-- Bound total expanded output, number of entries, aggregate memory and total processing time.
-- Test truncated, overlapping, duplicate, oversized and malicious path entries.
-- Assert no file can be written outside a private staging directory.
+The new `make inno-fuzz-smoke` target builds with Clang libFuzzer, AddressSanitizer and UndefinedBehaviorSanitizer. It uses lower per-input allocation limits and a checked-in dictionary. The generated corpus contains malformed PE seeds, an empty Inno structure, and synthetic single-file GOG installers with both plain and LZMA-compressed setup headers, a valid zlib data part and matching part/file MD5. The Linux x86_64 workflow is configured to run a 20-second smoke session after SDL setup.
+
+**Validation boundary:** the harness, dictionary and corpus are committed in the PR branch, but this environment could not build SDL-dependent code or execute the fuzzer. GitHub Actions has not yet supplied a result. The harness deliberately does not call `write_file()`; output-path confinement and actual filesystem extraction remain outside this fuzz entry point. The synthetic positive seed is not a substitute for testing a real supported GOG installer.
+
+**Remaining remediation**
+- Obtain a successful Linux CI smoke run and inspect ASan/UBSan output.
+- Run a longer fuzz campaign against a locally supplied, known-good GOG installer corpus without committing proprietary installer binaries.
+- Add every discovered crash or hang as a minimized regression seed.
+- Exercise extraction output separately with an isolated staging directory and adversarial filesystem fixtures.
 
 ### F-07 — RecompLauncher copy/cleanup needs adversarial filesystem testing
 
@@ -199,7 +205,8 @@ Regression cases cover binary copy, preservation of an existing override, missin
 - [x] Add POSIX VFS symlink/hardlink regression cases and descriptor-relative confinement (PR #4).
 - [ ] Run POSIX VFS tests on Linux/macOS; implement and test Windows reparse-point/junction confinement.
 - [x] Harden JSON grammar, bounds and Unicode validation; add parser regression tests (PR #3).
-- [ ] Run parser tests with ASan/UBSan and fuzz PE/Inno/LZMA parsing with sanitizers.
+- [x] Add a no-write ASan/UBSan libFuzzer harness, format dictionary and positive/negative structural corpus for Inno parsing (PR #10; execution pending).
+- [ ] Obtain a successful fuzz smoke run, then run a sustained campaign with a known-good GOG installer corpus and retain minimized regressions.
 - [x] Add checked, temporary-file VFS copy-up and regression cases (PR #2).
 - [x] Add deterministic short-write, disk-full, read, fsync and close-failure injection for POSIX copy-up (PR #8; execution pending).
 - [x] Compare downloaded update SHA-256 with GitHub release asset digest before install (PR #7).
@@ -225,4 +232,4 @@ Reviewed sources include:
 - `tools/clang-bundle.sh`
 - `packaging/macos/Info.plist`
 
-This is a static review of source on the reviewed revision. No release binary was executed or disassembled, no network capture was taken, no fuzzing was run, and no build was performed as part of this review. Findings marked as risks require reproduction before being treated as confirmed exploitable vulnerabilities.
+This is a source review with scoped remediation branches. No release binary was executed or disassembled and no network capture was taken. The Inno parser fuzz harness and corpus are present in PR #10, but no completed fuzz run, full project build or packaged-binary test is verified at the time of this update. Findings marked as risks require reproduction before being treated as confirmed exploitable vulnerabilities.

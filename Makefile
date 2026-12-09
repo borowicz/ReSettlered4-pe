@@ -121,7 +121,7 @@ REV := $(if $(REV),$(REV)$(if $(shell git status --porcelain --untracked-files=n
 REV_TIME := $(or $(shell git log -1 --format=%ct 2>/dev/null),0)
 VERSION_H := $(BUILD)/version.h
 
-.PHONY: all recomp run clean clean-gen tcc shaders dist test test-vfs test-json test-sha256 FORCE
+.PHONY: all recomp run clean clean-gen tcc shaders dist test test-vfs test-json test-sha256 inno-fuzz inno-fuzz-smoke FORCE
 all: $(RECOMP)
 	@$(MAKE) --no-print-directory $(GEN_STAMP)
 	@$(MAKE) --no-print-directory $(BIN) $(SDL_DLL)
@@ -296,6 +296,32 @@ $(TEST_SHA256): tests/sha256.c common/sha256.c common/sha256.h
 $(TEST_JSON): tests/json_parser.c recomp/json.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $(WARN) -o $@ $<
+
+# LibFuzzer target for the Inno Setup parser. Use a smaller per-input resource
+# budget than the production unpacker; the harness never writes extracted files.
+FUZZ_CC ?= clang
+INNO_FUZZER := $(BUILD)/fuzz/inno_parser
+INNO_FUZZ_FLAGS := -O1 -g -std=gnu11 -fno-omit-frame-pointer -fno-sanitize-recover=all
+INNO_FUZZ_SANITIZERS := -fsanitize=fuzzer,address,undefined
+INNO_FUZZ_LIMITS := -DMAX_PART=1048576u -DINNO_MAX_ENTRIES=2048u \
+	-DINNO_MAX_GAME_FILES=2048u -DINNO_MAX_FUZZ_INPUT=4194304u \
+	-DINNO_MAX_HEADER_STORED=1048576u -DINNO_MAX_HEADER_DECOMPRESSED=1048576u \
+	-DINNO_MAX_TOTAL_HEADER_DECOMPRESSED=2097152u -DINNO_MAX_TOTAL_GAME_BYTES=4194304u \
+	-DINNO_MAX_STRING=65536u
+INNO_FUZZ_SRCS := tests/fuzz_inno.c runtime/inno.c third_party/lzma/LzmaDec.c $(wildcard third_party/tinf/*.c)
+
+inno-fuzz: $(INNO_FUZZER)
+
+inno-fuzz-smoke: $(INNO_FUZZER)
+	python3 tests/make_inno_fuzz_corpus.py $(BUILD)/inno-corpus
+	$(INNO_FUZZER) -max_total_time=20 -timeout=5 -rss_limit_mb=1024 \
+		-max_len=4194304 -dict=tests/inno.dict -seed=20261209 \
+		-print_final_stats=1 $(BUILD)/inno-corpus
+
+$(INNO_FUZZER): $(INNO_FUZZ_SRCS) runtime/inno.h tests/inno.dict $(wildcard third_party/lzma/*.h) $(wildcard third_party/tinf/*.h)
+	@mkdir -p $(dir $@)
+	$(FUZZ_CC) $(INNO_FUZZ_FLAGS) $(INNO_FUZZ_SANITIZERS) $(INNO_FUZZ_LIMITS) \
+		-DINNO_FUZZING=1 $(SDL_CFLAGS) -Iruntime -o $@ $(INNO_FUZZ_SRCS) $(SDL_LIBS) -lm
 
 
 # the GPU shaders for every backend, into runtime/gpu_shaders.h (committed);
