@@ -105,6 +105,25 @@ void sha256_final(Sha256Context *ctx, char out[65])
     memset(ctx, 0, sizeof *ctx);
 }
 
+bool sha256_parse_hex(const char *text, char out[65])
+{
+    if (!text || !out || strlen(text) != 64)
+        return false;
+    for (size_t i = 0; i < 64; i++) {
+        unsigned char c = (unsigned char)text[i];
+        if (c >= '0' && c <= '9')
+            out[i] = (char)c;
+        else if (c >= 'a' && c <= 'f')
+            out[i] = (char)c;
+        else if (c >= 'A' && c <= 'F')
+            out[i] = (char)(c + ('a' - 'A'));
+        else
+            return false;
+    }
+    out[64] = 0;
+    return true;
+}
+
 void sha256_hex(const uint8_t *data, size_t n, char out[65])
 {
     Sha256Context ctx;
