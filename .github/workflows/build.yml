@@ -224,11 +224,14 @@ jobs:
           if-no-files-found: error
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.validate_release == true)
     needs: [version, linux, macos, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write
+      attestations: write
+      artifact-metadata: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -237,7 +240,41 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+      - name: Generate SBOM for release packages
+        uses: anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
+        with:
+          path: ./dist
+          format: spdx-json
+          output-file: dist/release-sbom.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
+      - name: Generate release checksums
+        run: |
+          cd dist
+          find . -maxdepth 1 -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+      - name: Attest release packages
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: 'dist/ReSettlered4-*'
+      - name: Attest release SBOM
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: dist/release-sbom.spdx.json
+      - name: Attest release checksums
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: dist/SHA256SUMS
+      - name: Upload validation metadata
+        if: github.event_name == 'workflow_dispatch' && inputs.validate_release == true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release-metadata-validation
+          path: |
+            dist/release-sbom.spdx.json
+            dist/SHA256SUMS
+          if-no-files-found: error
       - name: Release
+        if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.version.outputs.version }}
@@ -251,6 +288,7 @@ jobs:
           } > notes.md
           gh release create "$VERSION" dist/*.{AppImage,tar.gz,exe,zip,dmg} --title "ReSettlered IV $VERSION" \
             --notes-file notes.md --generate-notes "${pre[@]}"
+          gh release upload "$VERSION" dist/release-sbom.spdx.json dist/SHA256SUMS --clobber
 
   # one pre-release, replaced by every push to main; never marked the latest
   nightly:
