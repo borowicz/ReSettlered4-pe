@@ -6,12 +6,9 @@
 # involved: the program translates the player's copy on their machine.
 name: Build
 
-on:
-  push:
-    branches: [main]
-    tags: ['v*']
-  pull_request:
-  workflow_dispatch:
+on: {}
+# GitHub Actions intentionally disabled for this fork.
+# Retain the build/test definition for possible manual local validation.
 
 concurrency:
   group: build-${{ github.ref }}
