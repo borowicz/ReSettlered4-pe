@@ -257,11 +257,17 @@ static int open_user_parent(const char *guest, bool create_dirs,
             return -1;
         }
         struct stat next_st;
-        if (fstat(next, &next_st) || next_st.st_dev != root_st.st_dev) {
-            int saved = errno ? errno : EXDEV;
+        if (fstat(next, &next_st)) {
+            int saved = errno;
             close(next);
             close(dirfd);
-            errno = saved == 0 ? EXDEV : saved;
+            errno = saved;
+            return -1;
+        }
+        if (next_st.st_dev != root_st.st_dev) {
+            close(next);
+            close(dirfd);
+            errno = EXDEV;
             return -1;
         }
         close(dirfd);
@@ -334,13 +340,23 @@ bool vfs_info(const char *guest, VfsInfo *info)
     char leaf[600];
     int parent = open_user_parent(guest, false, leaf, sizeof leaf);
     if (parent >= 0) {
-        struct stat st;
+        struct stat st, parent_st;
         int result = fstatat(parent, leaf, &st, AT_SYMLINK_NOFOLLOW);
         int saved = errno;
+        if (!result && fstat(parent, &parent_st)) {
+            saved = errno;
+            close(parent);
+            errno = saved;
+            return false;
+        }
         close(parent);
         if (!result) {
             if (S_ISLNK(st.st_mode)) {
                 errno = ELOOP;
+                return false;
+            }
+            if (st.st_dev != parent_st.st_dev) {
+                errno = EXDEV;
                 return false;
             }
             if (S_ISREG(st.st_mode) && st.st_nlink != 1) {
@@ -473,8 +489,10 @@ bool vfs_delete(const char *guest)
     if (parent < 0)
         return false;
 
-    struct stat st;
-    bool ok = !fstatat(parent, leaf, &st, AT_SYMLINK_NOFOLLOW) &&
+    struct stat st, parent_st;
+    bool ok = !fstat(parent, &parent_st) &&
+              !fstatat(parent, leaf, &st, AT_SYMLINK_NOFOLLOW) &&
+              st.st_dev == parent_st.st_dev && st.st_nlink == 1 &&
               !S_ISLNK(st.st_mode) && !S_ISDIR(st.st_mode);
     if (ok)
         ok = !unlinkat(parent, leaf, 0);
@@ -489,12 +507,14 @@ bool vfs_copy_up(const char *guest)
     if (parent < 0)
         return false;
 
-    struct stat st;
+    struct stat st, parent_st;
     if (!fstatat(parent, leaf, &st, AT_SYMLINK_NOFOLLOW)) {
-        bool ok = !S_ISLNK(st.st_mode) && S_ISREG(st.st_mode);
+        bool ok = !fstat(parent, &parent_st) &&
+                  st.st_dev == parent_st.st_dev &&
+                  S_ISREG(st.st_mode) && st.st_nlink == 1;
         close(parent);
-        if (!ok)
-            errno = ELOOP;
+        if (!ok && !errno)
+            errno = EMLINK;
         return ok;
     }
     if (errno != ENOENT) {
@@ -592,14 +612,18 @@ static bool list_user_into(const char *guest_dir, const char *pattern,
         return false;
     }
 
+    struct stat dir_st;
+    if (fstat(dirfd(dir), &dir_st)) {
+        closedir(dir);
+        return false;
+    }
     bool ok = true;
     for (struct dirent *entry; (entry = readdir(dir));) {
         if (!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, "..") ||
             !wild_match(pattern, entry->d_name))
             continue;
-        struct stat st, dir_st;
-        if (fstat(dirfd(dir), &dir_st) ||
-            fstatat(dirfd(dir), entry->d_name, &st, AT_SYMLINK_NOFOLLOW) ||
+        struct stat st;
+        if (fstatat(dirfd(dir), entry->d_name, &st, AT_SYMLINK_NOFOLLOW) ||
             S_ISLNK(st.st_mode) || st.st_dev != dir_st.st_dev ||
             (S_ISREG(st.st_mode) && st.st_nlink != 1))
             continue;
