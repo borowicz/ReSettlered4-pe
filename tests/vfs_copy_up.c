@@ -9,10 +9,13 @@
 #include <string.h>
 #include <errno.h>
 #include <dirent.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
 #define GUEST_ROOT "C:\\Settlers4"
+typedef enum { VFS_OPEN_READ, VFS_OPEN_UPDATE, VFS_OPEN_WRITE, VFS_OPEN_NEW } VfsOpenMode;
+typedef struct { bool is_dir; uint64_t size; int64_t mtime; } VfsInfo;
 typedef struct {
     const char *game_dir;
     const char *user_dir;
@@ -89,15 +92,13 @@ int main(void)
     static const unsigned char original[] = {0, 1, 2, 0x7f, 0x80, 0xfe, 0xff};
     write_bytes(source, original, sizeof original);
 
-    char host[700];
-    check(vfs_copy_up("C:\\Settlers4\\legacy.dat", host, sizeof host),
+    check(vfs_copy_up("C:\\Settlers4\\legacy.dat"),
           "copy-up an existing game file");
-    check(strcmp(host, destination) == 0, "copy-up returns user-layer path");
     expect_bytes(destination, original, sizeof original);
 
     static const char edited[] = "user changes must win";
     write_bytes(destination, edited, sizeof edited - 1);
-    check(vfs_copy_up("C:\\Settlers4\\legacy.dat", host, sizeof host),
+    check(vfs_copy_up("C:\\Settlers4\\legacy.dat"),
           "copy-up preserves an existing user file");
     FILE *edited_file = fopen(destination, "rb");
     check(edited_file != NULL, "reopen user override");
@@ -109,21 +110,53 @@ int main(void)
           memcmp(actual, edited, sizeof edited - 1) == 0,
           "existing user override is not overwritten");
 
-    check(vfs_copy_up("C:\\Settlers4\\new.dat", host, sizeof host),
+    check(vfs_copy_up("C:\\Settlers4\\new.dat"),
           "a new guest file can be created without a source copy");
     check(access(missing, F_OK) != 0 && errno == ENOENT,
           "missing game file does not create an empty copy");
 
+    char failed_destination[512];
+    snprintf(failed_destination, sizeof failed_destination, "%s/unreadable-entry", user);
     check(mkdir(bad_source, 0700) == 0, "create directory used as invalid file source");
-    check(!vfs_copy_up("C:\\Settlers4\\unreadable-entry", host, sizeof host),
+    check(!vfs_copy_up("C:\\Settlers4\\unreadable-entry"),
           "copy-up fails when the source cannot be read as a file");
-    check(access(host, F_OK) != 0 && errno == ENOENT,
+    check(access(failed_destination, F_OK) != 0 && errno == ENOENT,
           "failed copy-up leaves no partial destination");
     check(directory_entries(user) == 1,
           "failed copy-up removes its temporary file");
 
+    const char exclusive_guest[] = "C:\\Settlers4\\exclusive.dat";
+    char exclusive_path[512];
+    snprintf(exclusive_path, sizeof exclusive_path, "%s/exclusive.dat", user);
+    int exclusive_fd = vfs_open(exclusive_guest, VFS_OPEN_NEW);
+    check(exclusive_fd >= 0, "exclusive create succeeds for a new file");
+    static const char exclusive_bytes[] = "first writer wins";
+    check(write(exclusive_fd, exclusive_bytes, sizeof exclusive_bytes - 1) ==
+          (ssize_t)(sizeof exclusive_bytes - 1), "write exclusive file");
+    check(close(exclusive_fd) == 0, "close exclusive file");
+    check(vfs_open(exclusive_guest, VFS_OPEN_NEW) < 0,
+          "exclusive create does not overwrite an existing file");
+    expect_bytes(exclusive_path, exclusive_bytes, sizeof exclusive_bytes - 1);
+
+    /* A headless invocation may omit --user-dir; immutable game data stays readable. */
+    opt.user_dir = NULL;
+    int game_fd = vfs_open("C:\\Settlers4\\legacy.dat", VFS_OPEN_READ);
+    check(game_fd >= 0, "read-only game data remains available without a user directory");
+    unsigned char game_bytes[sizeof original];
+    check(read(game_fd, game_bytes, sizeof game_bytes) == (ssize_t)sizeof game_bytes,
+          "read the complete game-layer fixture without a user directory");
+    check(close(game_fd) == 0, "close game-layer descriptor");
+    check(memcmp(game_bytes, original, sizeof original) == 0,
+          "without a user directory, reads fall back to the game layer");
+    VfsInfo game_info;
+    check(vfs_info("C:\\Settlers4\\legacy.dat", &game_info) &&
+          !game_info.is_dir && game_info.size == sizeof original,
+          "metadata also falls back to the game layer without a user directory");
+    opt.user_dir = user;
+
     check(unlink(source) == 0, "remove game fixture");
     check(unlink(destination) == 0, "remove user fixture");
+    check(unlink(exclusive_path) == 0, "remove exclusive-create fixture");
     check(rmdir(bad_source) == 0, "remove invalid-source fixture");
     check(rmdir(game) == 0, "remove game directory");
     check(rmdir(user) == 0, "remove user directory");
