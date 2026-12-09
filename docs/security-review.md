@@ -5,9 +5,9 @@
 - **F-01 (updater integrity):** SHA-256 verification against GitHub release asset metadata merged in PR #7; an independently signed manifest remains open.
 - **F-02 (Discord Rich Presence):** default OFF with explicit opt-in merged in PR #5.
 - **F-03 (macOS code signing):** Developer ID signing and notarization remain open.
-- **F-04 (VFS confinement):** POSIX user-data operations merged in PR #4; Windows handle-relative implementation, process-lifetime directory-handle pinning and a Windows regression target are proposed in PR #11; Windows validation remains pending.
+- **F-04 (VFS confinement):** POSIX user-data operations merged in PR #4; Windows handle-relative remediation design is recorded in PR #9, with implementation and Windows tests still open.
 - **F-05 (JSON parser):** bounded parsing and Unicode/grammar validation merged in PR #3; fuzzing remains recommended.
-- **F-06 (Inno Setup parser):** parser bounds hardening and an in-memory ASan/UBSan libFuzzer harness merged in PR #10; CI smoke execution and sustained fuzzing remain pending.
+- **F-06 (Inno Setup parser):** parser bounds hardening and an in-memory ASan/UBSan libFuzzer harness are proposed in PR #10; CI smoke execution and sustained fuzzing remain pending.
 - **F-07 (RecompLauncher filesystem operations):** path-based TOCTOU review and adversarial tests remain open.
 - **F-08 (CI supply chain):** Action pinning, token least privilege and build-tool hashes merged in PR #6; package-manager locking and provenance remain open.
 - **F-09 (VFS copy-up I/O):** checked temporary-file copy-up merged in PR #2.
@@ -96,17 +96,17 @@ The activity can contain the game mode, map filename and elapsed time. The appli
 ### F-04 — VFS path checks do not prevent symlink traversal in writable data
 
 **Severity:** High (filesystem boundary)  
-**Status:** POSIX user-data operations remediated in PR #4; Windows handle-relative enforcement and regression tests are proposed in PR #11. Windows CI/build validation remains pending.
+**Status:** POSIX user-data operations remediated in PR #4; Windows reparse points/junctions remain open. The handle-relative Win32/NT design and its validation requirements are documented in docs/security-windows-vfs.md; no Windows code fix is claimed.
 
 On POSIX, the VFS now resolves writable user-data paths from a pinned root directory descriptor. Intermediate components are opened with `openat(..., O_NOFOLLOW)`; leaf metadata uses `fstatat(..., AT_SYMLINK_NOFOLLOW)`; file reads/writes, metadata, copy-up, mkdir, delete and user-layer enumeration use descriptor-relative operations. It rejects symlink components, case-folding ambiguities, hard-linked regular files and cross-device subdirectories. Win32 guest file handles store canonical guest paths and reopen through the VFS instead of retaining arbitrary host paths.
 
 Regression cases were added for symlinked parents/leaves, hard links, normal nested writes, copy-up, enumeration and no-user-directory behavior. The tests are source-level coverage only; this repository has not reported an Actions run or verified CI result for the remediation.
 
-The `_WIN32` VFS on the original reviewed revision used path-based operations for writable user data. PR #11 proposes replacing that path with handle-relative traversal and no-follow checks; Windows compile/test validation remains pending. The immutable game layer still uses path-based lookup as a separate host-configured trust boundary.
+The `_WIN32` VFS fallback remains path-based. This PR does **not** close the Windows reparse-point/junction risk. The installed read-only game layer also retains path-based lookup.
 
 **Remaining remediation**
-- Confirm that the Windows handle-relative implementation and directory-handle cache pass the Windows CI and adversarial regression suite in PR #11.
-- Extend the Windows tests with concurrent child-replacement stress if CI reveals any untested race.
+- Replace Windows pathname-based traversal with handle-relative operations rooted at an opened directory, rejecting reparse points at each component.
+- Add Windows tests for junctions, symbolic links, reparse tags and concurrent replacement races.
 - Run the POSIX regression suite on Linux and macOS with sanitizers where supported.
 - Verify that reads, writes, copy-up, delete and directory enumeration cannot escape configured roots.
 
