@@ -729,7 +729,14 @@ static bool list_user_into(const char *guest_dir, const char *pattern,
         return false;
     }
     bool ok = true;
-    for (struct dirent *entry; (entry = readdir(dir));) {
+    for (;;) {
+        errno = 0;
+        struct dirent *entry = readdir(dir);
+        if (!entry) {
+            if (errno)
+                ok = false;
+            break;
+        }
         if (!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, "..") ||
             !wild_match(pattern, entry->d_name))
             continue;
