@@ -390,10 +390,18 @@ static int SDLCALL check_thread(void *data)
             continue;
         }
 
+        int url_len = snprintf(url, sizeof url, "%s", link->str);
+        int file_len = snprintf(file, sizeof file, "%s%s", dir, name->str);
+        if (url_len < 0 || (size_t)url_len >= sizeof url ||
+            file_len < 0 || (size_t)file_len >= sizeof file) {
+            malformed_asset = true;
+            url[0] = 0;
+            file[0] = 0;
+            continue;
+        }
+
         size = (long long)asset_size->num;
         memcpy(asset_sha256, parsed_digest, sizeof asset_sha256);
-        snprintf(url, sizeof url, "%s", link->str);
-        snprintf(file, sizeof file, "%s%s", dir, name->str);
     }
     if (malformed_asset || matches != 1 || !url[0]) {
         json_free(j);
