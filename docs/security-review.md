@@ -7,7 +7,7 @@
 - **F-03 (macOS code signing):** Developer ID signing and notarization remain open.
 - **F-04 (VFS confinement):** POSIX user-data operations merged in PR #4; Windows handle-relative remediation design is recorded in PR #9, with implementation and Windows tests still open.
 - **F-05 (JSON parser):** bounded parsing and Unicode/grammar validation merged in PR #3; fuzzing remains recommended.
-- **F-06 (Inno Setup parser):** parser bounds hardening and no-write ASan/UBSan libFuzzer harness merged in PR #10; Draft PR #15 adds Windows archive-path component validation. CI execution, sustained fuzzing and race-resistant extraction remain open.
+- **F-06 (Inno Setup parser):** parser bounds hardening and an in-memory ASan/UBSan libFuzzer harness are proposed in PR #10; CI smoke execution and sustained fuzzing remain pending.
 - **F-07 (RecompLauncher filesystem operations):** path-based TOCTOU review and adversarial tests remain open.
 - **F-08 (CI supply chain):** Action pinning, token least privilege and build-tool hashes merged in PR #6; package-manager locking and provenance remain open.
 - **F-09 (VFS copy-up I/O):** checked temporary-file copy-up merged in PR #2.
@@ -26,7 +26,7 @@ The highest-priority remaining concerns are:
 
 1. The updater now checks an asset SHA-256 from GitHub release metadata (PR #7), but there is still no independently signed release manifest or publisher signature.
 2. POSIX writable VFS operations now use directory-relative no-follow access (PR #4); the Windows reparse-point/junction path remains open.
-3. The JSON parser has strict bounds and validation (PR #3), with additional fuzz coverage proposed in PR #12. Inno parser bounds hardening and no-write fuzz harness merged in PR #10; PR #15 adds Windows reserved-name/path-component validation, but CI execution, extraction output confinement and sustained fuzzing remain pending.
+3. The JSON parser has strict bounds and validation (PR #3). The Inno Setup parser now has additional bounds checks and a no-write ASan/UBSan libFuzzer harness (PR #10); execution and sustained fuzzing remain pending.
 4. macOS packages remain ad-hoc signed rather than Developer ID signed and notarized.
 5. CI action refs and selected downloaded tool inputs are pinned/verified (PR #6); rolling Homebrew/MSYS2 inputs, SBOM and provenance remain open.
 
@@ -127,24 +127,22 @@ Regression tests cover valid values, malformed escapes and numbers, invalid UTF-
 ### F-06 — Inno Setup parser is a large untrusted-input attack surface
 
 **Severity:** High (attack surface; exploitability not established)  
-**Status:** Parser bounds hardening and no-write ASan/UBSan harness merged in PR #10. Draft PR #15 adds Windows-specific rejection of DOS device aliases, trailing dots/spaces, reserved characters and control characters with deterministic tests. No CI run is verified. Extraction still uses path-based `SDL_CreateDirectory` and `SDL_IOFromFile`; staging-directory replacement remains a separate race risk tracked with F-07.
+**Status:** Partially remediated in PR #10; parser hardening and fuzz harness are added, but no CI fuzz run is verified yet.
 
 `runtime/inno.c` parses PE resources, Inno Setup headers, LZMA blocks, chunk tables, GOG script-call strings, data entries and archive paths. PR #10 adds the following source-level protections:
 
 - Every `read_at()` checks the open input size with overflow-safe `offset <= size` and `length <= size - offset` validation, and rejects offsets that cannot be represented by SDL's signed seek type.
 - PE optional-header, section-table and Resource Data Directory ranges are checked using remaining-buffer arithmetic. RVA-to-raw-offset mapping rejects virtual-only tails, checks raw-section coverage and addition overflow; nested resource entries and the final data-entry record must remain within the declared resource directory size.
 - Header block compression flags, stored sizes and CRCs are validated. LZMA dictionary allocation, per-block output, combined header output and total expanded game bytes are capped. Stalled/truncated streams and trailing bytes after the completed LZMA stream are rejected.
-- UTF-16 strings reject odd byte lengths, embedded NUL, unpaired surrogates and oversized fields. GOG script arguments reject truncation; decimal sizes and MD5 fields require strict syntax. File-entry counts, game-file counts and output path lengths are bounded. `safe_path()` blocks absolute paths, dot segments, colon and oversized paths; Draft PR #15 adds deterministic Windows rejection for DOS device aliases, reserved/control characters and trailing dots/spaces.
+- UTF-16 strings reject odd byte lengths, embedded NUL, unpaired surrogates and oversized fields. GOG script arguments reject truncation; decimal sizes and MD5 fields require strict syntax. File-entry counts, game-file counts and output path lengths are bounded.
 - The parser's fuzz-only entry point uses `SDL_IOFromConstMem`, parses PE/resources/headers/GOG records, inflates selected data parts and verifies both per-part and whole-file MD5 without writing extracted files. This keeps fuzz inputs isolated from the host filesystem.
 
 The new `make inno-fuzz-smoke` target builds with Clang libFuzzer, AddressSanitizer and UndefinedBehaviorSanitizer. It uses lower per-input allocation limits and a checked-in dictionary. The generated corpus contains malformed PE seeds, an empty Inno structure, and synthetic single-file GOG installers with both plain and LZMA-compressed setup headers, a valid zlib data part and matching part/file MD5. The Linux x86_64 workflow is configured to run a 20-second smoke session after SDL setup.
 
-**Validation boundary:** the harness, dictionary and corpus are committed in the PR branch, but this environment could not build SDL-dependent code or execute the fuzzer. GitHub Actions has not yet supplied a result. The harness deliberately does not call `write_file()`. Draft PR #15 tests lexical archive path validation, but actual extraction still uses path-based `SDL_CreateDirectory` and `SDL_IOFromFile`; a concurrent replacement of the staging root or a child directory is not prevented by the parser's lexical checks and remains open under F-07. The synthetic positive seed is not a substitute for testing a real supported GOG installer.
+**Validation boundary:** the harness, dictionary and corpus are committed in the PR branch, but this environment could not build SDL-dependent code or execute the fuzzer. GitHub Actions has not yet supplied a result. The harness deliberately does not call `write_file()`; output-path confinement and actual filesystem extraction remain outside this fuzz entry point. The synthetic positive seed is not a substitute for testing a real supported GOG installer.
 
 **Remaining remediation**
 - Obtain a successful Linux CI smoke run and inspect ASan/UBSan output.
-- Obtain a successful Linux and Windows run of the deterministic path test introduced in Draft PR #15.
-- Replace path-based extraction writes with handle-relative, no-follow directory traversal rooted at a validated staging handle; add symlink/junction replacement and partial-write tests.
 - Run a longer fuzz campaign against a locally supplied, known-good GOG installer corpus without committing proprietary installer binaries.
 - Add every discovered crash or hang as a minimized regression seed.
 - Exercise extraction output separately with an isolated staging directory and adversarial filesystem fixtures.
@@ -208,7 +206,6 @@ Regression cases cover binary copy, preservation of an existing override, missin
 - [ ] Run POSIX VFS tests on Linux/macOS; implement and test Windows reparse-point/junction confinement.
 - [x] Harden JSON grammar, bounds and Unicode validation; add parser regression tests (PR #3).
 - [x] Add a no-write ASan/UBSan libFuzzer harness, format dictionary and positive/negative structural corpus for Inno parsing (PR #10; execution pending).
-- [x] Add Windows archive path-component validation and deterministic regression tests (Draft PR #15; execution pending).
 - [ ] Obtain a successful fuzz smoke run, then run a sustained campaign with a known-good GOG installer corpus and retain minimized regressions.
 - [x] Add checked, temporary-file VFS copy-up and regression cases (PR #2).
 - [x] Add deterministic short-write, disk-full, read, fsync and close-failure injection for POSIX copy-up (PR #8; execution pending).
