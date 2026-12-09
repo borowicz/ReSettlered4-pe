@@ -192,12 +192,13 @@ jobs:
             mingw-w64-ucrt-x86_64-gcc
             mingw-w64-ucrt-x86_64-pkgconf
             mingw-w64-ucrt-x86_64-sdl3
-      - name: Windows VFS reparse regression tests
-        run: |
-          git config --global --add safe.directory "$(pwd)"
-          make test-windows-vfs
       - name: Build
-        run: make -j"$(nproc)" tcc
+        run: |
+          # the checkout belongs to another user than MSYS2's git expects
+          git config --global --add safe.directory "$(pwd)"
+          make -j"$(nproc)" tcc
+      - name: Windows VFS reparse regression tests
+        run: make test-windows-vfs
       - name: Package
         run: tools/package.sh "${{ needs.version.outputs.version }}" dist
       - name: Installer
