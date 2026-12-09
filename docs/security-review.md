@@ -2,42 +2,33 @@
 
 ## Remediation progress
 
-- **F-02 (Discord Rich Presence):** default changed to opt-in in PR #5.
-- **F-04 (VFS confinement):** POSIX user-data operations merged in PR #4; Windows reparse-point handling remains open.
-- **F-05 (JSON parser):** hardened parser and regression suite merged to `dev` in PR #3.
-- **F-08 (CI supply chain):** GitHub Actions pinning and token least-privilege are proposed in PR #6; external build inputs and provenance remain open.
-- **F-09 (VFS copy-up I/O):** checked temporary-file copy-up and regression suite merged to `dev` in PR #2.
-
-## Remediation progress
-
-- **F-02 (Discord Rich Presence):** default changed to opt-in in PR #5; explicit saved user preferences remain respected.
-- **F-04 (VFS confinement):** POSIX user-data operations merged in PR #4; Windows reparse-point handling remains open.
-- **F-05 (JSON parser):** hardened parser and regression suite merged in PR #3.
-- **F-09 (VFS copy-up I/O):** checked temporary-file copy-up and regression suite merged in PR #2.
-
-## Remediation progress
-
-- **F-05 (JSON parser):** hardened parser and regression suite merged to `dev` in PR #3. CI execution was not confirmed at merge time.
-- **F-09 (VFS copy-up I/O):** checked temporary-file copy-up and regression suite merged to `dev` in PR #2. CI execution was not confirmed at merge time.
-- **F-04 (VFS confinement):** POSIX descriptor-relative implementation is under review in PR #4; Windows reparse-point handling remains open.
+- **F-01 (updater integrity):** SHA-256 verification against GitHub release asset metadata is proposed in PR #7; an independently signed manifest remains open.
+- **F-02 (Discord Rich Presence):** default OFF with explicit opt-in merged in PR #5.
+- **F-03 (macOS code signing):** Developer ID signing and notarization remain open.
+- **F-04 (VFS confinement):** POSIX user-data operations merged in PR #4; Windows reparse-point/junction handling remains open.
+- **F-05 (JSON parser):** bounded parsing and Unicode/grammar validation merged in PR #3; fuzzing remains recommended.
+- **F-06 (Inno Setup parser):** fuzzing and malformed-input validation remain open.
+- **F-07 (RecompLauncher filesystem operations):** path-based TOCTOU review and adversarial tests remain open.
+- **F-08 (CI supply chain):** Action pinning, token least privilege and build-tool hashes merged in PR #6; package-manager locking and provenance remain open.
+- **F-09 (VFS copy-up I/O):** checked temporary-file copy-up merged in PR #2.
 
 **Review date:** 2026-12-09  
-**Reviewed revision:** `513ff52a20412465a9a4c9a75b1f14ae6e5d1855` (v1.0.3)  
-**Method:** static source and workflow review. No dynamic testing, fuzzing campaign or packaged-binary analysis has been performed.
+**Reviewed upstream revision:** `513ff52a20412465a9a4c9a75b1f14ae6e5d1855` (v1.0.3)  
+**Method:** static source and workflow review, followed by scoped remediation PRs. No full packaged application build, complete integration test run, fuzzing campaign or release-binary analysis has been completed.
 
 This document is a working audit. Findings are not security advisories and should not be treated as proof of exploitability until reproduced with tests.
 
 ## Executive summary
 
-The project has a privacy-minimal design: no first-party analytics or automatic crash upload were identified in the reviewed implementation. Network traffic documented by the project is limited to GitHub update checks/downloads and optional local Discord IPC (which can publish activity through Discord).
+The project has a privacy-minimal design: no first-party analytics or automatic crash upload were identified in the reviewed implementation. Network traffic includes GitHub update checks/downloads and optional local Discord IPC. Discord Rich Presence is now opt-in (PR #5).
 
-The highest-priority technical concerns are:
+The highest-priority remaining concerns are:
 
-1. Updates are installed after a size check, without independent cryptographic verification of the release artifact.
-2. The virtual filesystem performs path normalization, but ordinary host filesystem resolution follows symlinks inside the writable user-data tree. This can undermine the intended guest filesystem boundary if hostile symlinks are present.
-3. The custom JSON and Inno Setup parsers accept complex/untrusted input and need strict bounds, malformed-input tests and fuzzing.
-4. macOS distributions are ad-hoc signed rather than Developer ID signed and notarized.
-5. The build workflow and externally downloaded build tools are not fully pinned or independently verified.
+1. The updater now checks an asset SHA-256 from GitHub release metadata (PR #7), but there is still no independently signed release manifest or publisher signature.
+2. POSIX writable VFS operations now use directory-relative no-follow access (PR #4); the Windows reparse-point/junction path remains open.
+3. The JSON parser has strict bounds and validation (PR #3), but the Inno Setup parser still needs fuzzing and adversarial validation.
+4. macOS packages remain ad-hoc signed rather than Developer ID signed and notarized.
+5. CI action refs and selected downloaded tool inputs are pinned/verified (PR #6); rolling Homebrew/MSYS2 inputs, SBOM and provenance remain open.
 
 ## Privacy and network inventory
 
@@ -47,12 +38,12 @@ The highest-priority technical concerns are:
 | Crash reporting | Local log files; user chooses whether to attach them to a report | User-initiated diagnostics |
 | Update check | GitHub API over HTTPS; User-Agent is `ReSettlered4` | Operational request; GitHub sees IP and User-Agent |
 | Update download | GitHub release asset over HTTPS after user selects Update | User-initiated download |
-| Discord Rich Presence | Local IPC to Discord; activity includes game state, optional map filename and elapsed time | Third-party activity sharing; default is ON |
+| Discord Rich Presence | Local IPC to Discord; activity includes game state, optional map filename and elapsed time | Explicit opt-in; default OFF since PR #5 |
 | RecompLauncher data | Local managed data directory; game copy, cache, saves, config and logs | Local storage; backup/sync/reporting behavior needs separate feature-level review |
 
 ### Privacy recommendations
 
-- Make Discord Rich Presence OFF for fresh installations. Keep an explicit opt-in and explain that Discord may publish the activity according to account settings.
+- [x] Make Discord Rich Presence OFF for fresh installations; retain an explicit opt-in and explain that Discord may publish activity according to account settings (PR #5).
 - Keep diagnostic upload user-initiated. Before attaching logs, redact absolute paths, usernames, home-directory names and other environment details.
 - Document the exact endpoints, triggers and fields sent by update requests.
 - Verify that no shipped dependency silently adds crash reporting, analytics or network calls.
