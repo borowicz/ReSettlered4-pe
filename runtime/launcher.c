@@ -1243,12 +1243,12 @@ static void live_settings(bool in_the_game)
         if (in_the_game)
             video_apply_vsync();
     }
-    bool discord = settings_get(SET_DISCORD, 1) != 0;
+    bool discord = settings_get(SET_DISCORD, 0) != 0;
     snprintf(label, sizeof label, tr(T_SET_DISCORD), tr(discord ? T_ON : T_OFF));
     if (sub_button(label)) {
         settings_set(SET_DISCORD, !discord);
         if (in_the_game)
-            discord_set_enabled(settings_get(SET_DISCORD, 1) != 0);
+            discord_set_enabled(settings_get(SET_DISCORD, 0) != 0);
     }
 }
 

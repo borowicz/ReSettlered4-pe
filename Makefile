@@ -121,7 +121,7 @@ REV := $(if $(REV),$(REV)$(if $(shell git status --porcelain --untracked-files=n
 REV_TIME := $(or $(shell git log -1 --format=%ct 2>/dev/null),0)
 VERSION_H := $(BUILD)/version.h
 
-.PHONY: all recomp run clean clean-gen tcc shaders dist FORCE
+.PHONY: all recomp run clean clean-gen tcc shaders dist test test-vfs test-json test-sha256 inno-fuzz inno-fuzz-smoke FORCE
 all: $(RECOMP)
 	@$(MAKE) --no-print-directory $(GEN_STAMP)
 	@$(MAKE) --no-print-directory $(BIN) $(SDL_DLL)
@@ -256,6 +256,119 @@ $(TCC_STAMP): $(TCC_FILES)
 
 run: all
 	$(BIN) -g $(GAME)
+
+# Standalone host-side filesystem tests; no SDL or game installation required.
+TEST_VFS := $(BUILD)/tests/vfs_copy_up
+TEST_VFS_SYMLINK := $(BUILD)/tests/vfs_symlink
+TEST_VFS_COPY_UP_FAULTS := $(BUILD)/tests/vfs_copy_up_faults
+test-vfs: $(TEST_VFS) $(TEST_VFS_SYMLINK) $(TEST_VFS_COPY_UP_FAULTS)
+	$(TEST_VFS)
+	$(TEST_VFS_SYMLINK)
+	$(TEST_VFS_COPY_UP_FAULTS)
+
+$(TEST_VFS): tests/vfs_copy_up.c runtime/vfs.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(WARN) -o $@ $<
+
+$(TEST_VFS_SYMLINK): tests/vfs_symlink.c runtime/vfs.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(WARN) -o $@ $<
+
+$(TEST_VFS_COPY_UP_FAULTS): tests/vfs_copy_up_faults.c runtime/vfs.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(WARN) -o $@ $<
+
+# Windows-only handle-relative VFS tests: no game or SDL dependency.
+.PHONY: test-windows-vfs
+ifeq ($(WINDOWS),1)
+TEST_VFS_WINDOWS := $(BUILD)/tests/vfs_windows_reparse$(EXE)
+test-windows-vfs: $(TEST_VFS_WINDOWS)
+	$(TEST_VFS_WINDOWS)
+
+$(TEST_VFS_WINDOWS): tests/vfs_windows_reparse.c runtime/vfs.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(WARN) -o $@ $<
+else
+test-windows-vfs:
+	@echo "test-windows-vfs requires a MinGW-w64 compiler" >&2
+	@exit 1
+endif
+
+# Strict JSON parser regression tests; independent of the runtime and SDL.
+TEST_JSON := $(BUILD)/tests/json_parser
+test: test-vfs test-json test-sha256 test-inno-paths
+.PHONY: test-inno-paths
+TEST_INNO_PATHS := $(BUILD)/tests/inno_paths
+test-inno-paths: $(TEST_INNO_PATHS)
+	$(TEST_INNO_PATHS)
+
+$(TEST_INNO_PATHS): tests/inno_paths.c runtime/inno.c runtime/inno.h third_party/lzma/LzmaDec.c $(wildcard third_party/tinf/*.c)
+	@mkdir -p $(dir $@)
+	$(CC) $(filter-out -MMD -MP,$(CFLAGS)) $(WARN) $(SDL_CFLAGS) -DINNO_TESTING=1 -Iruntime -o $@ tests/inno_paths.c runtime/inno.c third_party/lzma/LzmaDec.c $(wildcard third_party/tinf/*.c) $(SDL_LIBS) -lm
+
+test-json: $(TEST_JSON)
+	$(TEST_JSON)
+
+# Shared SHA-256 implementation and streaming file hashing tests.
+TEST_SHA256 := $(BUILD)/tests/sha256
+test-sha256: $(TEST_SHA256)
+	$(TEST_SHA256)
+
+$(TEST_SHA256): tests/sha256.c common/sha256.c common/sha256.h
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(WARN) -o $@ tests/sha256.c common/sha256.c
+
+$(TEST_JSON): tests/json_parser.c recomp/json.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(WARN) -o $@ $<
+
+# LibFuzzer target for the Inno Setup parser. Use a smaller per-input resource
+# budget than the production unpacker; the harness never writes extracted files.
+FUZZ_CC ?= clang
+INNO_FUZZER := $(BUILD)/fuzz/inno_parser
+INNO_FUZZ_FLAGS := -O1 -g -std=gnu11 -fno-omit-frame-pointer -fno-sanitize-recover=all
+INNO_FUZZ_SANITIZERS := -fsanitize=fuzzer,address,undefined
+INNO_FUZZ_LIMITS := -DMAX_PART=1048576u -DINNO_MAX_ENTRIES=2048u \
+	-DINNO_MAX_GAME_FILES=2048u -DINNO_MAX_FUZZ_INPUT=4194304u \
+	-DINNO_MAX_HEADER_STORED=1048576u -DINNO_MAX_HEADER_DECOMPRESSED=1048576u \
+	-DINNO_MAX_TOTAL_HEADER_DECOMPRESSED=2097152u -DINNO_MAX_TOTAL_GAME_BYTES=4194304u \
+	-DINNO_MAX_STRING=65536u
+INNO_FUZZ_SRCS := tests/fuzz_inno.c runtime/inno.c third_party/lzma/LzmaDec.c $(wildcard third_party/tinf/*.c)
+
+inno-fuzz: $(INNO_FUZZER)
+
+inno-fuzz-smoke: $(INNO_FUZZER)
+	python3 tests/make_inno_fuzz_corpus.py $(BUILD)/inno-corpus
+	$(INNO_FUZZER) -max_total_time=20 -timeout=5 -rss_limit_mb=1024 \
+		-max_len=4194304 -dict=tests/inno.dict -seed=20261209 \
+		-print_final_stats=1 $(BUILD)/inno-corpus
+
+# LibFuzzer target for the production JSON parser. The parser's own bounds
+# remain authoritative; the harness caps individual test inputs at 1 MiB.
+.PHONY: json-fuzz json-fuzz-smoke
+JSON_FUZZER := $(BUILD)/fuzz/json_parser
+JSON_FUZZ_FLAGS := -O1 -g -std=gnu11 -fno-omit-frame-pointer -fno-sanitize-recover=all
+JSON_FUZZ_SANITIZERS := -fsanitize=fuzzer,address,undefined
+
+json-fuzz: $(JSON_FUZZER)
+
+json-fuzz-smoke: $(JSON_FUZZER)
+	@mkdir -p $(BUILD)/json-corpus
+	@printf '%s' '{"enabled":true,"items":[1,2,3],"label":"hello"}' > $(BUILD)/json-corpus/valid-object
+	@printf '%s' '"\uD83D\uDE80"' > $(BUILD)/json-corpus/unicode-surrogate
+	@printf '%s' '{"broken":[1,2,}' > $(BUILD)/json-corpus/trailing-comma
+	@printf '%s' '"\uD800"' > $(BUILD)/json-corpus/unpaired-surrogate
+	$(JSON_FUZZER) -max_total_time=20 -timeout=2 -rss_limit_mb=1024 \
+		-max_len=1048576 -seed=20261209 -print_final_stats=1 $(BUILD)/json-corpus
+
+$(JSON_FUZZER): tests/fuzz_json.c recomp/json.c recomp/recomp.h common/pe.h common/sha256.h
+	@mkdir -p $(dir $@)
+	$(FUZZ_CC) $(JSON_FUZZ_FLAGS) $(JSON_FUZZ_SANITIZERS) -Irecomp -Icommon -o $@ tests/fuzz_json.c recomp/json.c
+$(INNO_FUZZER): $(INNO_FUZZ_SRCS) runtime/inno.h tests/inno.dict $(wildcard third_party/lzma/*.h) $(wildcard third_party/tinf/*.h)
+	@mkdir -p $(dir $@)
+	$(FUZZ_CC) $(INNO_FUZZ_FLAGS) $(INNO_FUZZ_SANITIZERS) $(INNO_FUZZ_LIMITS) \
+		-DINNO_FUZZING=1 $(SDL_CFLAGS) -Iruntime -o $@ $(INNO_FUZZ_SRCS) $(SDL_LIBS) -lm
+
 
 # the GPU shaders for every backend, into runtime/gpu_shaders.h (committed);
 # needs glslc, spirv-cross and the Windows SDK's fxc

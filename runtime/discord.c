@@ -477,7 +477,7 @@ void discord_init(void)
 {
     if (opt.headless && !getenv("S4R_DISCORD_DIR"))
         return;
-    wanted.enabled = settings_get(SET_DISCORD, 1) != 0;
+    wanted.enabled = settings_get(SET_DISCORD, 0) != 0;
     lock = SDL_CreateMutex();
     SDL_Thread *t = lock ? SDL_CreateThread(run, "discord", NULL) : NULL;
     if (!t) {

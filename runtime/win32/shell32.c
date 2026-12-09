@@ -57,7 +57,9 @@ static unsigned open_document(const char *file)
 {
     char path[2048];
     SDL_PathInfo info;
-    if (!file || !*file || !vfs_lookup(file, path, sizeof path) || !SDL_GetPathInfo(path, &info))
+    /* ShellExecute is limited to shipped documents; user-layer paths are not passed
+     * to an external application by pathname. */
+    if (!file || !*file || !vfs_lookup_game(file, path, sizeof path) || !SDL_GetPathInfo(path, &info))
         return SE_ERR_FNF;
     const char *ext = SDL_strrchr(path, '.');
     if (info.type != SDL_PATHTYPE_FILE || !ext ||
