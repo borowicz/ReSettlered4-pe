@@ -973,7 +973,9 @@ static void k_CreateFileA(void)
             err = exists ? 5 : 2;
     } else {
         bool truncate = disp == CREATE_ALWAYS || disp == TRUNCATE_EXISTING || !exists;
-        if (truncate) {
+        if (disp == CREATE_NEW) {
+            f = open_vfs_file(path, VFS_OPEN_NEW, "r+b");
+        } else if (truncate) {
             f = open_vfs_file(path, VFS_OPEN_WRITE, "w+b");
         } else if (!vfs_copy_up(path)) {
             err = 5;
@@ -1170,12 +1172,18 @@ static void k_CopyFileA(void)
 {
     const char *from = gstr(ARG(0)), *to = gstr(ARG(1));
     uint32_t err = 0;
-    FILE *in = open_vfs_file(from, VFS_OPEN_READ, "rb");
+    char from_absolute[600], to_absolute[600];
+    bool same_path = vfs_absolute(from, from_absolute, sizeof from_absolute) &&
+                     vfs_absolute(to, to_absolute, sizeof to_absolute) &&
+                     !strcasecmp(from_absolute, to_absolute);
+    FILE *in = same_path ? NULL : open_vfs_file(from, VFS_OPEN_READ, "rb");
     FILE *out = NULL;
     VfsInfo destination;
     bool destination_exists = vfs_info(to, &destination);
 
-    if (!in)
+    if (same_path)
+        err = 5;                /* ERROR_ACCESS_DENIED: source and destination are identical */
+    else if (!in)
         err = 2;                /* ERROR_FILE_NOT_FOUND */
     else if (ARG(2) && destination_exists)
         err = 80;               /* ERROR_FILE_EXISTS */
