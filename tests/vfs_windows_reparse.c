@@ -243,7 +243,8 @@ static void remove_directory_if_present(const WCHAR *path)
 int main(void)
 {
     WCHAR temp_path[MAX_PATH], temp_file[MAX_PATH], root[MAX_PATH];
-    WCHAR game[MAX_PATH], user[MAX_PATH], outside[MAX_PATH];
+    WCHAR game[MAX_PATH], user[MAX_PATH], outside[MAX_PATH], root_junction[MAX_PATH];
+    WCHAR game_root_file[MAX_PATH];
     WCHAR victim[MAX_PATH], secret[MAX_PATH], hard_target[MAX_PATH], hardlink[MAX_PATH];
     WCHAR file_link[MAX_PATH], hidden_link[MAX_PATH], dir_link[MAX_PATH], hidden_dir[MAX_PATH];
     WCHAR junction[MAX_PATH], game_link_file[MAX_PATH], game_dir[MAX_PATH];
@@ -263,6 +264,8 @@ int main(void)
     join_path(game, MAX_PATH, root, L"game");
     join_path(user, MAX_PATH, root, L"user");
     join_path(outside, MAX_PATH, root, L"outside");
+    join_path(root_junction, MAX_PATH, root, L"user-root-junction");
+    join_path(game_root_file, MAX_PATH, game, L"root-check.txt");
     make_directory(game);
     make_directory(user);
     make_directory(outside);
@@ -295,6 +298,7 @@ int main(void)
     write_file(secret, "outside-only secret");
     write_file(hard_target, "hardlink target must not change");
     write_file(game_link_file, "game fallback for file-link");
+    write_file(game_root_file, "root reparse must not fall back");
     make_directory(game_dir);
     write_file(game_dir_victim, "game fallback through dir-link");
     make_directory(game_junction);
@@ -305,6 +309,22 @@ int main(void)
     path_utf8(game, game_utf8, sizeof game_utf8);
     path_utf8(user, user_utf8, sizeof user_utf8);
     opt.game_dir = game_utf8;
+    opt.user_dir = user_utf8;
+
+    /* The configured root is a separate host-trust boundary. Reject a root
+     * that is itself a reparse point before caching any user-data handle. */
+    check(create_junction(root_junction, outside),
+          "create root reparse-point fixture");
+    char root_junction_utf8[1024];
+    path_utf8(root_junction, root_junction_utf8, sizeof root_junction_utf8);
+    opt.user_dir = root_junction_utf8;
+    expect_vfs_open_rejected("C:\\Settlers4\\root-check.txt",
+                             "configured user root reparse point is rejected");
+    VfsInfo root_info;
+    check(!vfs_info("C:\\Settlers4\\root-check.txt", &root_info),
+          "metadata does not fall back through a reparse-point root");
+    check(!vfs_mkdir("C:\\Settlers4\\should-not-exist"),
+          "mkdir rejects a reparse-point user root");
     opt.user_dir = user_utf8;
 
     check(CreateHardLinkW(hardlink, hard_target, NULL) != 0,
@@ -473,6 +493,7 @@ int main(void)
     remove_directory_if_present(safe_dir);
     remove_directory_if_present(moved_pinned);
     remove_file_if_present(game_link_file);
+    remove_file_if_present(game_root_file);
     remove_file_if_present(game_dir_victim);
     remove_directory_if_present(game_dir);
     remove_file_if_present(game_junction_victim);
@@ -490,6 +511,7 @@ int main(void)
     remove_file_if_present(secret);
     remove_file_if_present(hard_target);
     remove_directory_if_present(junction);
+    remove_directory_if_present(root_junction);
     remove_directory_if_present(outside);
     remove_directory_if_present(user);
     remove_directory_if_present(game);
