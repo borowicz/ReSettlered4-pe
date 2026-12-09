@@ -79,10 +79,12 @@ int main(void)
     char game[512], user[512], outside[512], target[512];
     char link_parent[512], link_leaf[512], game_parent[512], game_leaf[512];
     char new_outside[512], safe_dir[512], safe_file[512], copy_source[512], copy_dest[512];
+    char hard_target[512], hard_user[512];
 
     snprintf(game, sizeof game, "%s/game", root);
     snprintf(user, sizeof user, "%s/user", root);
     snprintf(outside, sizeof outside, "%s/outside", root);
+    snprintf(game_parent, sizeof game_parent, "%s/parent", game);
     check(mkdir(game, 0700) == 0, "create game directory");
     check(mkdir(user, 0700) == 0, "create user directory");
     check(mkdir(outside, 0700) == 0, "create external directory");
@@ -91,15 +93,18 @@ int main(void)
     snprintf(target, sizeof target, "%s/victim.txt", outside);
     snprintf(link_parent, sizeof link_parent, "%s/parent", user);
     snprintf(link_leaf, sizeof link_leaf, "%s/leaf.txt", user);
-    snprintf(game_parent, sizeof game_parent, "%s/parent", game);
     snprintf(game_leaf, sizeof game_leaf, "%s/leaf.txt", game_parent);
     snprintf(new_outside, sizeof new_outside, "%s/created", outside);
     snprintf(safe_dir, sizeof safe_dir, "%s/safe/nested", user);
     snprintf(safe_file, sizeof safe_file, "%s/file.txt", safe_dir);
     snprintf(copy_source, sizeof copy_source, "%s/copy.dat", game);
     snprintf(copy_dest, sizeof copy_dest, "%s/copy.dat", user);
+    snprintf(hard_target, sizeof hard_target, "%s/hard-target.txt", outside);
+    snprintf(hard_user, sizeof hard_user, "%s/hardlink.txt", user);
 
     write_text(target, "outside must remain unchanged");
+    write_text(hard_target, "hardlink target remains unchanged");
+    check(link(hard_target, hard_user) == 0, "create hardlink into user data");
     write_text(game_leaf, "game-layer fallback must not occur");
     check(symlink(outside, link_parent) == 0, "create parent-directory symlink");
     check(symlink(target, link_leaf) == 0, "create leaf symlink");
@@ -127,7 +132,16 @@ int main(void)
           "mkdir must not create directories outside the user root");
     check(!vfs_delete("C:\\Settlers4\\leaf.txt"),
           "delete must not operate on a symlink target");
+    check(vfs_open("C:\\Settlers4\\hardlink.txt", VFS_OPEN_READ) < 0,
+          "read must reject a hardlink to an inode outside user data");
+    check(vfs_open("C:\\Settlers4\\hardlink.txt", VFS_OPEN_WRITE) < 0,
+          "write must reject a hardlink to an inode outside user data");
+    check(!vfs_info("C:\\Settlers4\\hardlink.txt", &info),
+          "metadata lookup must reject hardlinked user files");
+    check(!vfs_delete("C:\\Settlers4\\hardlink.txt"),
+          "delete must reject a hardlink to an external inode");
     expect_text(target, "outside must remain unchanged");
+    expect_text(hard_target, "hardlink target remains unchanged");
 
     int fd = vfs_open("C:\\Settlers4\\safe\\nested\\file.txt", VFS_OPEN_WRITE);
     check(fd >= 0, "normal writes create missing directories safely");
@@ -149,13 +163,16 @@ int main(void)
     size_t count = vfs_find("C:\\Settlers4\\*.*", &names, guest_dir, sizeof guest_dir);
     check(has_name(names, count, "parent") &&
           !has_name(names, count, "leaf.txt") &&
-          !has_name(names, count, "root-link"),
+          !has_name(names, count, "root-link") &&
+          !has_name(names, count, "hardlink.txt"),
           "directory enumeration excludes user links but retains the game-layer entry");
     free_names(names, count);
 
     check(vfs_delete("C:\\Settlers4\\safe\\nested\\file.txt"),
           "delete removes a normal user-layer file");
     check(unlink(target) == 0, "remove protected target");
+    check(unlink(hard_user) == 0, "remove hardlink from user data");
+    check(unlink(hard_target) == 0, "remove hardlink target");
     check(unlink(link_parent) == 0, "remove parent symlink");
     check(unlink(link_leaf) == 0, "remove leaf symlink");
     check(unlink(root_link) == 0, "remove root-level symlink");
