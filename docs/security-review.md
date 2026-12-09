@@ -2,6 +2,14 @@
 
 ## Remediation progress
 
+- **F-02 (Discord Rich Presence):** default changed to opt-in in PR #5.
+- **F-04 (VFS confinement):** POSIX user-data operations merged in PR #4; Windows reparse-point handling remains open.
+- **F-05 (JSON parser):** hardened parser and regression suite merged to `dev` in PR #3.
+- **F-08 (CI supply chain):** GitHub Actions pinning and token least-privilege are proposed in PR #6; external build inputs and provenance remain open.
+- **F-09 (VFS copy-up I/O):** checked temporary-file copy-up and regression suite merged to `dev` in PR #2.
+
+## Remediation progress
+
 - **F-02 (Discord Rich Presence):** default changed to opt-in in PR #5; explicit saved user preferences remain respected.
 - **F-04 (VFS confinement):** POSIX user-data operations merged in PR #4; Windows reparse-point handling remains open.
 - **F-05 (JSON parser):** hardened parser and regression suite merged in PR #3.
@@ -170,18 +178,19 @@ The link check and later filesystem operation are separate path-based operations
 ### F-08 — Build and release supply chain is not fully pinned or attested
 
 **Severity:** Medium  
-**Status:** Confirmed workflow characteristics
+**Status:** Partially remediated in PR #6; package-manager dependencies and artifact provenance remain open.
 
-`.github/workflows/build.yml` builds packages on pushes, pull requests and tags. It uses GitHub Actions by major-version tags (for example checkout/cache/artifact actions), downloads SDL source and AppImage tooling at build time, and uses current package-manager dependencies. The release job creates GitHub releases with write permission. No SBOM, artifact signature or provenance attestation was identified in the reviewed workflow.
+`.github/workflows/build.yml` now pins all referenced GitHub Actions to full commit SHAs, disables persisted checkout credentials in jobs that do not push, and sets the default workflow token permission to `contents: read`. Release and nightly jobs retain the explicit `contents: write` override needed to publish releases. The SDL 3.4.22 source archive and AppImageTool 1.9.1 binaries are pinned by SHA-256 and verified before use. Homebrew/MSYS2 package inputs remain rolling dependencies, and the workflow does not yet publish an SBOM or build provenance attestation.
 
-**Recommended remediation**
-- Pin third-party Actions to full commit SHAs and update them deliberately.
-- Verify downloaded source archives and tools with trusted hashes/signatures.
-- Generate an SBOM for each platform package.
-- Publish build provenance tied to the exact source commit and workflow.
-- Declare least-privilege workflow permissions globally and override only where needed.
-- Keep release write permissions isolated to release jobs; ensure PR jobs have no secrets and read-only permissions.
-- Protect release tags and separate signing credentials from ordinary build/test jobs.
+**Remediation checklist**
+- [x] Pin every GitHub Action to a full commit SHA.
+- [x] Disable persisted checkout credentials in all jobs.
+- [x] Default the workflow token to `contents: read`; retain write access only for release/nightly jobs.
+- [x] Pin SDL 3.4.22 and AppImageTool 1.9.1 assets with SHA-256 checks.
+- [ ] Lock Homebrew and MSYS2 package inputs to reviewed versions or immutable snapshots.
+- [ ] Generate an SBOM for every platform package.
+- [ ] Publish provenance/attestation bound to the source commit and workflow.
+- [ ] Protect release tags and separate release signing credentials from build/test jobs.
 
 ### F-09 — VFS copy-up ignores partial I/O failures
 

@@ -17,10 +17,17 @@ concurrency:
   group: build-${{ github.ref }}
   cancel-in-progress: true
 
+# Build and test jobs only need read access. Publishing jobs override this
+# with contents: write explicitly.
+permissions:
+  contents: read
+
 env:
   # SDL3 built from source on Linux and macOS, so the packages run on older
   # systems than the runners' own
   SDL_VERSION: 3.4.22
+  SDL_SHA256: 60311d7eb782ba4db8dcf29c01c25e04071973a464a31dd96016dcdbe3ec9427
+  APPIMAGETOOL_VERSION: 1.9.1
 
 jobs:
   version:
@@ -45,11 +52,15 @@ jobs:
         include:
           - arch: x86_64
             runner: ubuntu-22.04
+            appimagetool_sha256: ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
           - arch: aarch64
             runner: ubuntu-22.04-arm
+            appimagetool_sha256: f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Packages
         run: |
           sudo apt-get update
@@ -60,7 +71,7 @@ jobs:
             libgles2-mesa-dev libgl1-mesa-dev libdrm-dev libgbm-dev libdbus-1-dev \
             libibus-1.0-dev libudev-dev
       - id: sdl-cache
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/sdl
           key: sdl-${{ env.SDL_VERSION }}-ubuntu-22.04-${{ matrix.arch }}
@@ -71,6 +82,7 @@ jobs:
         run: |
           curl -fsSL -o sdl.tar.gz \
             "https://github.com/libsdl-org/SDL/releases/download/release-$SDL_VERSION/SDL3-$SDL_VERSION.tar.gz"
+          printf '%s  sdl.tar.gz\n' "$SDL_SHA256" | sha256sum --check --status
           tar xf sdl.tar.gz
           cmake -S "SDL3-$SDL_VERSION" -B sdl-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_INSTALL_PREFIX="$HOME/sdl" -DCMAKE_INSTALL_LIBDIR=lib \
@@ -84,16 +96,17 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           curl -fsSL -o appimagetool \
-            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-${{ matrix.arch }}.AppImage
+            "https://github.com/AppImage/appimagetool/releases/download/$APPIMAGETOOL_VERSION/appimagetool-${{ matrix.arch }}.AppImage"
+          printf '%s  appimagetool\n' "${{ matrix.appimagetool_sha256 }}" | sha256sum --check --status
           chmod +x appimagetool
           GCC=gcc-11 LD_LIBRARY_PATH="$HOME/sdl/lib" APPIMAGETOOL="$PWD/appimagetool" \
             tools/package.sh "$VERSION" dist
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           path: dist/ReSettlered4-${{ needs.version.outputs.version }}-linux-${{ matrix.arch }}.AppImage
           archive: false
           if-no-files-found: error
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           path: dist/ReSettlered4-${{ needs.version.outputs.version }}-linux-${{ matrix.arch }}.tar.gz
           archive: false
@@ -112,12 +125,14 @@ jobs:
     env:
       MACOSX_DEPLOYMENT_TARGET: '11.0'
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Packages
         # llvm and lld: the clang the package brings for the hot module (tools/clang-bundle.sh)
         run: brew install pkgconf ninja llvm lld
       - id: sdl-cache
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/sdl
           key: sdl-${{ env.SDL_VERSION }}-macos-${{ matrix.arch }}-11.0
@@ -126,6 +141,8 @@ jobs:
         run: |
           curl -fsSL -o sdl.tar.gz \
             "https://github.com/libsdl-org/SDL/releases/download/release-$SDL_VERSION/SDL3-$SDL_VERSION.tar.gz"
+          actual=$(shasum -a 256 sdl.tar.gz | awk '{print $1}')
+          [ "$actual" = "$SDL_SHA256" ] || { echo "SDL source checksum mismatch" >&2; exit 1; }
           tar xf sdl.tar.gz
           cmake -S "SDL3-$SDL_VERSION" -B sdl-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_INSTALL_PREFIX="$HOME/sdl" -DCMAKE_INSTALL_LIBDIR=lib \
@@ -137,12 +154,12 @@ jobs:
         run: PKG_CONFIG_PATH="$HOME/sdl/lib/pkgconfig" make -j"$(sysctl -n hw.ncpu)" tcc
       - name: Package
         run: PKG_CONFIG_PATH="$HOME/sdl/lib/pkgconfig" tools/package.sh "${{ needs.version.outputs.version }}" dist
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           path: dist/ReSettlered4-${{ needs.version.outputs.version }}-macos-${{ matrix.arch }}.dmg
           archive: false
           if-no-files-found: error
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ReSettlered4-${{ needs.version.outputs.version }}-macos-${{ matrix.arch }}.zip
           path: dist/ReSettlered4-${{ needs.version.outputs.version }}-macos-${{ matrix.arch }}.zip
@@ -160,8 +177,10 @@ jobs:
       - name: Line endings
         shell: pwsh
         run: git config --global core.autocrlf false
-      - uses: actions/checkout@v7
-      - uses: msys2/setup-msys2@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2.34.0
         with:
           msystem: UCRT64
           update: true
@@ -187,14 +206,14 @@ jobs:
           & $iscc "/DVersion=${{ needs.version.outputs.version }}" "/DSource=$pwd\dist\ReSettlered4" `
             "/DOutput=$pwd\dist" packaging\windows\installer.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           path: dist/ReSettlered4-${{ needs.version.outputs.version }}-windows-x86_64-setup.exe
           archive: false
           if-no-files-found: error
       # packed like any artifact: one uploaded unpacked is a zip itself, and
       # download-artifact would unpack the program folder out of it
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ReSettlered4-${{ needs.version.outputs.version }}-windows-x86_64.zip
           path: dist/ReSettlered4-${{ needs.version.outputs.version }}-windows-x86_64.zip
@@ -207,8 +226,10 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           path: dist
           merge-multiple: true
@@ -235,8 +256,10 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           path: dist
           merge-multiple: true
