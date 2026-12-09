@@ -22,8 +22,17 @@
 #define CALL_FILTER 0x10
 #define CHUNK_ENCRYPTED 0x40
 #define CHUNK_COMPRESSED 0x80
-/* no part GOG writes comes near this; it only keeps a broken file from asking for gigabytes */
+/* Resource caps for untrusted installer metadata. Fuzz builds override these
+ * with smaller values to keep each mutation bounded. */
+#ifndef MAX_PART
 #define MAX_PART (256u << 20)
+#endif
+#ifndef INNO_MAX_ENTRIES
+#define INNO_MAX_ENTRIES 100000u
+#endif
+#ifndef INNO_MAX_FUZZ_INPUT
+#define INNO_MAX_FUZZ_INPUT (4u << 20)
+#endif
 #ifndef INNO_MAX_HEADER_STORED
 #define INNO_MAX_HEADER_STORED (64u << 20)
 #endif
@@ -583,7 +592,7 @@ static bool read_headers(Setup *s, Unpack *u)
     if (r.bad)
         return fail(s, "the installer's setup header does not read as Inno Setup 5.6.2 (u)");
     for (size_t i = 0; i < SDL_arraysize(count); i++)
-        if (count[i] > 1000000u)
+        if (count[i] > INNO_MAX_ENTRIES)
             return fail(s, "the installer's setup header declares too many entries");
     if (flags[4] & 0x10)
         return fail(s, "the installer is encrypted");
@@ -837,6 +846,23 @@ static bool unpack(Setup *s, Unpack *u, const char *dest, InnoProgress progress)
     return true;
 }
 
+static void unpack_free(Unpack *u)
+{
+    for (uint32_t i = 0; u->files && i < u->nfiles; i++) {
+        free(u->files[i].check);
+        free(u->files[i].after);
+        free(u->files[i].before);
+    }
+    free(u->files);
+    free(u->data);
+    free(u->parts);
+    free(u->game);
+    free(u->b1);
+    free(u->b2);
+    free(u->packed);
+    free(u->part);
+}
+
 bool inno_unpack(const char *setup, const char *dest, InnoProgress progress, char *err, size_t errlen)
 {
     Setup s = {.f = SDL_IOFromFile(setup, "rb"), .err = err, .errlen = errlen};
@@ -852,18 +878,74 @@ bool inno_unpack(const char *setup, const char *dest, InnoProgress progress, cha
     Unpack u = {0};
     bool ok = unpack(&s, &u, dest, progress);
     SDL_CloseIO(s.f);
-    for (uint32_t i = 0; u.files && i < u.nfiles; i++) {
-        free(u.files[i].check);
-        free(u.files[i].after);
-        free(u.files[i].before);
-    }
-    free(u.files);
-    free(u.data);
-    free(u.parts);
-    free(u.game);
-    free(u.b1);
-    free(u.b2);
-    free(u.packed);
-    free(u.part);
+    unpack_free(&u);
     return ok;
 }
+
+#ifdef INNO_FUZZING
+/* Parse the same PE/resources/headers/GOG records and inflate each selected
+ * data part, but never create files or touch an external destination. The
+ * memory stream borrows the libFuzzer input for this synchronous call. */
+bool inno_fuzz_parse_bytes(const uint8_t *bytes, size_t length)
+{
+    if ((!bytes && length) || length > INNO_MAX_FUZZ_INPUT)
+        return false;
+
+    SDL_IOStream *stream = SDL_IOFromConstMem(bytes, length);
+    if (!stream)
+        return false;
+
+    char err[160] = {0};
+    Setup setup = {.f = stream, .size = length, .err = err, .errlen = sizeof err};
+    Unpack unpacked = {0};
+    bool ok = read_headers(&setup, &unpacked) &&
+              find_game_files(&setup, &unpacked);
+
+    uint64_t max_packed = 0, max_part = 0;
+    if (ok) {
+        for (int i = 0; i < unpacked.ngame && ok; i++) {
+            const GameFile *game = &unpacked.game[i];
+            if (!game->english)
+                continue;
+            for (int k = 0; k < game->nparts; k++) {
+                const Part *part = &unpacked.parts[game->first + k];
+                if (!part->packed || !part->size ||
+                    part->packed > MAX_PART || part->size > MAX_PART) {
+                    ok = false;
+                    break;
+                }
+                if (part->packed > max_packed)
+                    max_packed = part->packed;
+                if (part->size > max_part)
+                    max_part = part->size;
+            }
+        }
+    }
+
+    if (ok) {
+        unpacked.packed = malloc((size_t)max_packed + 1u);
+        unpacked.part = malloc((size_t)max_part + 1u);
+        if (!unpacked.packed || !unpacked.part)
+            ok = false;
+    }
+
+    if (ok) {
+        for (int i = 0; i < unpacked.ngame && ok; i++) {
+            const GameFile *game = &unpacked.game[i];
+            if (!game->english)
+                continue;
+            for (int k = 0; k < game->nparts; k++) {
+                const Part *part = &unpacked.parts[game->first + k];
+                if (!read_part(&setup, &unpacked, game, part)) {
+                    ok = false;
+                    break;
+                }
+            }
+        }
+    }
+
+    SDL_CloseIO(stream);
+    unpack_free(&unpacked);
+    return ok;
+}
+#endif
