@@ -40,7 +40,13 @@
 #define INNO_MAX_HEADER_STORED (64u << 20)
 #endif
 #ifndef INNO_MAX_HEADER_DECOMPRESSED
-#define INNO_MAX_HEADER_DECOMPRESSED (256u << 20)
+#define INNO_MAX_HEADER_DECOMPRESSED (128u << 20)
+#endif
+#ifndef INNO_MAX_TOTAL_HEADER_DECOMPRESSED
+#define INNO_MAX_TOTAL_HEADER_DECOMPRESSED (256u << 20)
+#endif
+#ifndef INNO_MAX_TOTAL_GAME_BYTES
+#define INNO_MAX_TOTAL_GAME_BYTES (16ull << 30)
 #endif
 #ifndef INNO_MAX_STRING
 #define INNO_MAX_STRING (1u << 20)
@@ -623,10 +629,14 @@ static bool read_headers(Setup *s, Unpack *u)
                        "installer for version 2.50.1516", version, SETUP_DATA_VERSION);
     uint64_t off = headers + 64u;
     size_t n1, n2;
-    if (!(u->b1 = read_block(s, &off, &n1)) || !(u->b2 = read_block(s, &off, &n2)))
+    if (!(u->b1 = read_block(s, &off, &n1)) ||
+        !(u->b2 = read_block(s, &off, &n2)))
         return false;
+    if (n1 > INNO_MAX_TOTAL_HEADER_DECOMPRESSED ||
+        n2 > INNO_MAX_TOTAL_HEADER_DECOMPRESSED - n1)
+        return fail(s, "the installer's combined setup headers exceed the memory limit");
 
-    /* The entry layouts of 5.6.2 (u), field by field in docs/game-notes.md. */
+    /* The entry layouts of 5.6.2 (u), field by field in docs/game-notes.md). */
     Reader r = {u->b1, u->b1 + n1, false};
     skip_strings(&r, 30 + 4);
     uint32_t count[16];
@@ -878,13 +888,19 @@ static bool unpack(Setup *s, Unpack *u, const char *dest, InnoProgress progress)
     if (!read_headers(s, u) || !find_game_files(s, u))
         return false;
     uint64_t total = 0, done = 0, packed = 0, size = 0;
-    for (int i = 0; i < u->ngame; i++)
-        for (int k = 0; u->game[i].english && k < u->game[i].nparts; k++) {
+    for (int i = 0; i < u->ngame; i++) {
+        if (!u->game[i].english)
+            continue;
+        for (int k = 0; k < u->game[i].nparts; k++) {
             const Part *p = &u->parts[u->game[i].first + k];
+            if (total > INNO_MAX_TOTAL_GAME_BYTES ||
+                p->size > INNO_MAX_TOTAL_GAME_BYTES - total)
+                return fail(s, "the installer's total game data exceeds the extraction limit");
             total += p->size;
             packed = SDL_max(packed, p->packed);
             size = SDL_max(size, p->size);
         }
+    }
     if (packed > MAX_PART || size > MAX_PART || !(u->packed = malloc(packed + 1)) || !(u->part = malloc(size + 1)))
         return fail(s, "out of memory for parts of %llu bytes", (unsigned long long)size);
     for (int i = 0; i < u->ngame; i++)
@@ -951,7 +967,7 @@ bool inno_fuzz_parse_bytes(const uint8_t *bytes, size_t length)
     bool ok = read_headers(&setup, &unpacked) &&
               find_game_files(&setup, &unpacked);
 
-    uint64_t max_packed = 0, max_part = 0;
+    uint64_t max_packed = 0, max_part = 0, total_expanded = 0;
     if (ok) {
         for (int i = 0; i < unpacked.ngame && ok; i++) {
             const GameFile *game = &unpacked.game[i];
@@ -960,10 +976,13 @@ bool inno_fuzz_parse_bytes(const uint8_t *bytes, size_t length)
             for (int k = 0; k < game->nparts; k++) {
                 const Part *part = &unpacked.parts[game->first + k];
                 if (!part->packed || !part->size ||
-                    part->packed > MAX_PART || part->size > MAX_PART) {
+                    part->packed > MAX_PART || part->size > MAX_PART ||
+                    total_expanded > INNO_MAX_TOTAL_GAME_BYTES ||
+                    part->size > INNO_MAX_TOTAL_GAME_BYTES - total_expanded) {
                     ok = false;
                     break;
                 }
+                total_expanded += part->size;
                 if (part->packed > max_packed)
                     max_packed = part->packed;
                 if (part->size > max_part)
