@@ -7,7 +7,7 @@
 - **F-03 (macOS code signing):** Developer ID signing and notarization remain open.
 - **F-04 (VFS confinement):** POSIX user-data operations merged in PR #4; Windows handle-relative remediation design is recorded in PR #9, with implementation and Windows tests still open.
 - **F-05 (JSON parser):** bounded parsing and Unicode/grammar validation merged in PR #3; fuzzing remains recommended.
-- **F-06 (Inno Setup parser):** parser bounds hardening and a no-write ASan/UBSan libFuzzer harness merged in PR #10; Draft PR #15 adds deterministic Windows archive-path validation. No successful CI run, extraction filesystem race validation or sustained fuzz campaign is verified.
+- **F-06 (Inno Setup parser):** parser bounds hardening and no-write ASan/UBSan libFuzzer harness merged in PR #10; Draft PR #15 adds Windows archive-path component validation. CI execution, sustained fuzzing and race-resistant extraction remain open.
 - **F-07 (RecompLauncher filesystem operations):** path-based TOCTOU review and adversarial tests remain open.
 - **F-08 (CI supply chain):** Action pinning, token least privilege and build-tool hashes merged in PR #6; package-manager locking and provenance remain open.
 - **F-09 (VFS copy-up I/O):** checked temporary-file copy-up merged in PR #2.
