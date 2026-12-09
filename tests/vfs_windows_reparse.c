@@ -239,8 +239,33 @@ static void remove_directory_if_present(const WCHAR *path)
         RemoveDirectoryW(path);
 }
 
+static DWORD WINAPI initialize_vfs_nt(void *context)
+{
+    (void)context;
+    return win_nt_init() ? 0 : 1;
+}
+
+static void test_concurrent_nt_init(void)
+{
+    HANDLE threads[8];
+    for (size_t i = 0; i < sizeof threads / sizeof *threads; i++) {
+        threads[i] = CreateThread(NULL, 0, initialize_vfs_nt, NULL, 0, NULL);
+        check(threads[i] != NULL, "start concurrent NT initializer");
+    }
+    DWORD result = WaitForMultipleObjects(
+        (DWORD)(sizeof threads / sizeof *threads), threads, TRUE, 10000);
+    check(result == WAIT_OBJECT_0, "concurrent NT initialization completes");
+    for (size_t i = 0; i < sizeof threads / sizeof *threads; i++) {
+        DWORD code = 1;
+        check(GetExitCodeThread(threads[i], &code) != 0 && code == 0,
+              "concurrent NT initialization resolves NtCreateFile");
+        CloseHandle(threads[i]);
+    }
+}
+
 int main(void)
 {
+    test_concurrent_nt_init();
     WCHAR temp_path[MAX_PATH], temp_file[MAX_PATH], root[MAX_PATH];
     WCHAR game[MAX_PATH], user[MAX_PATH], outside[MAX_PATH], root_junction[MAX_PATH];
     WCHAR game_root_file[MAX_PATH];
