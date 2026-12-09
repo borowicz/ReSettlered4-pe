@@ -28,6 +28,7 @@
 static char cwd[640] = GUEST_ROOT "\\Exe";
 
 const char *vfs_cwd(void) { return cwd; }
+static bool guest_rel(const char *path, char *rel, size_t n);
 
 bool vfs_absolute(const char *guest, char *out, size_t n)
 {
@@ -298,6 +299,23 @@ static bool info_from_stat(const struct stat *st, VfsInfo *info)
 
 bool vfs_info(const char *guest, VfsInfo *info)
 {
+    char rel[600];
+    if (guest_rel(guest, rel, sizeof rel) && !rel[0] && opt.user_dir) {
+        int root = open(opt.user_dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        if (root >= 0) {
+            struct stat root_st;
+            bool ok = !fstat(root, &root_st) && info_from_stat(&root_st, info);
+            int saved = errno;
+            close(root);
+            errno = saved;
+            if (ok)
+                return true;
+            return false;
+        }
+        if (errno != ENOENT)
+            return false;
+    }
+
     char leaf[600];
     int parent = open_user_parent(guest, false, leaf, sizeof leaf);
     if (parent >= 0) {
