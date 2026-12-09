@@ -216,6 +216,13 @@ static int open_user_parent(const char *guest, bool create_dirs,
     int dirfd = open(opt.user_dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (dirfd < 0)
         return -1;
+    struct stat root_st;
+    if (fstat(dirfd, &root_st)) {
+        int saved = errno;
+        close(dirfd);
+        errno = saved;
+        return -1;
+    }
 
     char *save = NULL;
     for (char *part = last ? strtok_r(rel, "/", &save) : NULL;
@@ -247,6 +254,14 @@ static int open_user_parent(const char *guest, bool create_dirs,
                           O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
         if (next < 0) {
             close(dirfd);
+            return -1;
+        }
+        struct stat next_st;
+        if (fstat(next, &next_st) || next_st.st_dev != root_st.st_dev) {
+            int saved = errno ? errno : EXDEV;
+            close(next);
+            close(dirfd);
+            errno = saved == 0 ? EXDEV : saved;
             return -1;
         }
         close(dirfd);
@@ -328,6 +343,10 @@ bool vfs_info(const char *guest, VfsInfo *info)
                 errno = ELOOP;
                 return false;
             }
+            if (S_ISREG(st.st_mode) && st.st_nlink != 1) {
+                errno = EMLINK;
+                return false;
+            }
             return info_from_stat(&st, info);
         }
         if (saved != ENOENT) {
@@ -355,23 +374,28 @@ static int open_user_file(const char *guest, int flags, mode_t mode,
 
     int fd = openat(parent, leaf, flags | O_CLOEXEC | O_NOFOLLOW, mode);
     int saved = errno;
-    close(parent);
-    errno = saved;
-    if (fd < 0)
+    if (fd < 0) {
+        close(parent);
+        errno = saved;
         return -1;
+    }
 
-    struct stat st;
-    if (fstat(fd, &st)) {
+    struct stat st, parent_st;
+    if (fstat(fd, &st) || fstat(parent, &parent_st)) {
         saved = errno;
         close(fd);
         errno = saved;
         return -1;
     }
-    if (!S_ISREG(st.st_mode)) {
+    if (!S_ISREG(st.st_mode) || st.st_nlink != 1 ||
+        st.st_dev != parent_st.st_dev) {
+        int error = st.st_nlink != 1 ? EMLINK : EACCES;
         close(fd);
-        errno = EACCES;
+        close(parent);
+        errno = error;
         return -1;
     }
+    close(parent);
     return fd;
 }
 
@@ -573,9 +597,11 @@ static bool list_user_into(const char *guest_dir, const char *pattern,
         if (!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, "..") ||
             !wild_match(pattern, entry->d_name))
             continue;
-        struct stat st;
-        if (fstatat(dirfd(dir), entry->d_name, &st, AT_SYMLINK_NOFOLLOW) ||
-            S_ISLNK(st.st_mode))
+        struct stat st, dir_st;
+        if (fstat(dirfd(dir), &dir_st) ||
+            fstatat(dirfd(dir), entry->d_name, &st, AT_SYMLINK_NOFOLLOW) ||
+            S_ISLNK(st.st_mode) || st.st_dev != dir_st.st_dev ||
+            (S_ISREG(st.st_mode) && st.st_nlink != 1))
             continue;
         bool duplicate = false;
         for (size_t i = 0; i < *count; i++)
