@@ -13,6 +13,8 @@
 #include <unistd.h>
 
 #define GUEST_ROOT "C:\\Settlers4"
+typedef enum { VFS_OPEN_READ, VFS_OPEN_UPDATE, VFS_OPEN_WRITE, VFS_OPEN_NEW } VfsOpenMode;
+typedef struct { bool is_dir; uint64_t size; int64_t mtime; } VfsInfo;
 typedef struct {
     const char *game_dir;
     const char *user_dir;
@@ -90,14 +92,13 @@ int main(void)
     write_bytes(source, original, sizeof original);
 
     char host[700];
-    check(vfs_copy_up("C:\\Settlers4\\legacy.dat", host, sizeof host),
+    check(vfs_copy_up("C:\\Settlers4\\legacy.dat"),
           "copy-up an existing game file");
-    check(strcmp(host, destination) == 0, "copy-up returns user-layer path");
     expect_bytes(destination, original, sizeof original);
 
     static const char edited[] = "user changes must win";
     write_bytes(destination, edited, sizeof edited - 1);
-    check(vfs_copy_up("C:\\Settlers4\\legacy.dat", host, sizeof host),
+    check(vfs_copy_up("C:\\Settlers4\\legacy.dat"),
           "copy-up preserves an existing user file");
     FILE *edited_file = fopen(destination, "rb");
     check(edited_file != NULL, "reopen user override");
@@ -109,15 +110,15 @@ int main(void)
           memcmp(actual, edited, sizeof edited - 1) == 0,
           "existing user override is not overwritten");
 
-    check(vfs_copy_up("C:\\Settlers4\\new.dat", host, sizeof host),
+    check(vfs_copy_up("C:\\Settlers4\\new.dat"),
           "a new guest file can be created without a source copy");
     check(access(missing, F_OK) != 0 && errno == ENOENT,
           "missing game file does not create an empty copy");
 
     check(mkdir(bad_source, 0700) == 0, "create directory used as invalid file source");
-    check(!vfs_copy_up("C:\\Settlers4\\unreadable-entry", host, sizeof host),
+    check(!vfs_copy_up("C:\\Settlers4\\unreadable-entry"),
           "copy-up fails when the source cannot be read as a file");
-    check(access(host, F_OK) != 0 && errno == ENOENT,
+    check(access(destination, F_OK) != 0 && errno == ENOENT,
           "failed copy-up leaves no partial destination");
     check(directory_entries(user) == 1,
           "failed copy-up removes its temporary file");
