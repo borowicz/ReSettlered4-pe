@@ -954,8 +954,10 @@ static void k_CreateFileA(void)
 {
     const char *path = gstr(ARG(0));
     uint32_t access = ARG(1), disp = ARG(4);
+    char canonical[600];
+    bool path_valid = vfs_absolute(path, canonical, sizeof canonical);
     VfsInfo info;
-    bool exists = vfs_info(path, &info);
+    bool exists = path_valid && vfs_info(path, &info);
     bool is_dir = exists && info.is_dir;
     FILE *f = NULL;
     uint32_t err = 0;
@@ -990,7 +992,7 @@ static void k_CreateFileA(void)
     }
     /* OPEN_ALWAYS and CREATE_ALWAYS report whether the file was there. */
     win_set_last_error(exists && (disp == OPEN_ALWAYS || disp == CREATE_ALWAYS) ? 183 : 0);
-    uint32_t h = handle_new(H_FILE, path);
+    uint32_t h = handle_new(H_FILE, canonical);
     handle_get(h)->f = f;
     RET_STD(7, h);
 }
