@@ -798,17 +798,24 @@ typedef NTSTATUS (NTAPI *VfsNtCreateFileFn)(
     PLARGE_INTEGER, ULONG, ULONG, ULONG, ULONG, PVOID, ULONG);
 
 static VfsNtCreateFileFn vfs_nt_create_file;
+static INIT_ONCE vfs_nt_init_once = INIT_ONCE_STATIC_INIT;
+
+static BOOL CALLBACK win_nt_init_callback(PINIT_ONCE once, PVOID parameter,
+                                          PVOID *context)
+{
+    (void)once;
+    (void)parameter;
+    (void)context;
+    HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+    if (ntdll)
+        vfs_nt_create_file = (VfsNtCreateFileFn)GetProcAddress(ntdll, "NtCreateFile");
+    return TRUE;
+}
 
 static bool win_nt_init(void)
 {
-    static bool tried;
-    if (!tried) {
-        tried = true;
-        HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
-        if (ntdll)
-            vfs_nt_create_file = (VfsNtCreateFileFn)GetProcAddress(ntdll, "NtCreateFile");
-    }
-    if (!vfs_nt_create_file) {
+    if (!InitOnceExecuteOnce(&vfs_nt_init_once, win_nt_init_callback, NULL, NULL) ||
+        !vfs_nt_create_file) {
         errno = ENOSYS;
         return false;
     }
