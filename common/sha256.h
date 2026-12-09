@@ -16,6 +16,7 @@ typedef struct {
 void sha256_init(Sha256Context *ctx);
 void sha256_update(Sha256Context *ctx, const uint8_t *data, size_t n);
 void sha256_final(Sha256Context *ctx, char out[65]);
+bool sha256_parse_hex(const char *text, char out[65]);
 void sha256_hex(const uint8_t *data, size_t n, char out[65]);
 bool sha256_file(const char *path, char out[65], uint64_t *size);
 
