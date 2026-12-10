@@ -15,4 +15,13 @@ typedef void (*InnoProgress)(uint64_t done, uint64_t total);
  * against the MD5 the installer names. False with a message in err. */
 bool inno_unpack(const char *setup, const char *dest, InnoProgress progress, char *err, size_t errlen);
 
+#ifdef INNO_TESTING
+bool inno_test_safe_path(const char *path);
+#endif
+
+#ifdef INNO_FUZZING
+/* Parses an untrusted installer buffer without writing extracted files. */
+bool inno_fuzz_parse_bytes(const uint8_t *bytes, size_t length);
+#endif
+
 #endif
