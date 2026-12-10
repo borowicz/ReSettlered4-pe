@@ -80,10 +80,15 @@ The files linked there are the project memory carried between machines
 - `docs/roadmap.md` is the checklist: `[ ]` open, `[x]` done in one line,
   the current section first.
 - `CHANGELOG.md` gets a section in the commit before each release tag:
-  what changed for players, from `git log <last tag>..HEAD`.
+  what changed for players, from `git log <last tag>..HEAD`. The CI makes
+  the release's notes from it and stops a tag that has none: run
+  `tools/release-notes.sh <tag>` before tagging.
 - `CREDITS.md` lists third-party code and what the packages bring;
   `PRIVACY.md` says when the program goes online and what it sends. Both
   change with the code they describe.
+- `LEGAL.md` says what must never be shared, whom rights holders write
+  to and what is deleted from issues. It changes when the launcher keeps
+  something new from the player's copy.
 - `docs/game-notes.md` holds what is known about the game and is needed
   again: addresses, structures, formats, how a system of the game works.
   Not every change goes there: not what our patches do, not test runs,

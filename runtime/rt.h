@@ -58,7 +58,9 @@ void rt_restart(void);
  * commit's time in seconds */
 extern const char rt_revision[];
 extern const long long rt_revision_time;
-/* "ReSettlered IV - Windows x86_64 - <revision>", as the launcher and the game's main menu show it */
+/* version string for players: release tag plus revision, otherwise rt_revision */
+extern const char rt_version[];
+/* "ReSettlered IV - Windows x86_64 - <rt_version>", as the launcher and the game's main menu show it */
 const char *rt_build_line(void);
 _Noreturn void fatal(const char *fmt, ...) RT_PRINTF(1, 2);
 void rt_log(const char *fmt, ...) RT_PRINTF(1, 2);

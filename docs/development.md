@@ -13,6 +13,7 @@ You need your own copy of Die Siedler IV Gold (the GOG version,
 | Linux | gcc or clang, make, pkg-config, SDL3 3.4.20 or newer, Python 3; `patchelf` and `appimagetool` for the packages. Without SDL3's development package (Fedora Atomic and other read-only systems) the build takes the headers in `third_party/SDL3` and links the installed `libSDL3.so.0`. |
 | macOS | `xcode-select --install`, then `brew install sdl3 pkgconf llvm lld` |
 | All | `pip install pefile capstone pillow` for the analysis scripts and screenshots |
+| Nix | `nix develop` brings all of the Linux row and the Python packages ([nix.md](nix.md)) |
 
 From PowerShell or another shell on Windows:
 `MSYSTEM=UCRT64 /c/msys64/usr/bin/bash.exe -lc "cd /c/path/to/checkout && make"`.

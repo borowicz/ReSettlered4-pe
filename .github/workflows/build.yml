@@ -1,9 +1,13 @@
 # Builds the program for players on Windows, Linux and macOS (Linux and
 # macOS for x86_64 and arm64) and
 # packs it with tools/package.sh: a Windows installer with a zip next to
-# it, a Linux AppImage and tar.gz, and a macOS DMG and zip. Every push to main replaces the pre-release "nightly" with the
-# packages; a tag v* (v0.1.0) makes a GitHub release. No game files are
-# involved: the program translates the player's copy on their machine.
+# it, a Linux AppImage and tar.gz, and a macOS DMG and zip. Every push to
+# main replaces the pre-release "nightly" with the packages; a tag v*
+# (v0.1.0) makes a GitHub release. Its notes are made by
+# tools/release-notes.sh from the version's section of CHANGELOG.md and
+# packaging/release-notes.md; a tag without that section stops the run
+# before the builds. No game files are involved: the program translates
+# the player's copy on their machine.
 name: Build
 
 on: {}
@@ -31,12 +35,24 @@ jobs:
     outputs:
       version: ${{ steps.v.outputs.version }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - id: v
         run: |
           if [[ $GITHUB_REF == refs/tags/v* ]]; then
             echo "version=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
           else
             echo "version=nightly-$(date -u +%Y%m%d)-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          fi
+      # Validate release notes before any platform builds. This also makes
+      # the newest changelog section visible on a manually inspected run.
+      - name: Release notes
+        run: |
+          if [[ $GITHUB_REF == refs/tags/v* ]]; then
+            tools/release-notes.sh "$GITHUB_REF_NAME" >> "$GITHUB_STEP_SUMMARY"
+          else
+            tools/release-notes.sh --latest >> "$GITHUB_STEP_SUMMARY"
           fi
 
   linux:
@@ -287,12 +303,23 @@ jobs:
           # a tag with a hyphen (v0.2.0-rc1) is a pre-release
           pre=()
           [[ $VERSION == *-* ]] && pre=(--prerelease)
-          # which commit, made when: for the launcher's updates later
-          { cat packaging/release-notes.md; echo
-            echo "<!-- resettlered-build sha=${GITHUB_SHA::7} time=$(git log -1 --format=%ct) version=$VERSION -->"
-          } > notes.md
+          # Use the changelog section first, then the standard install notes
+          # and GitHub generated contributor/compare notes.
+          generated() {
+            gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" \
+              -f tag_name="$VERSION" "$@" --jq .body
+          }
+          previous=$(tools/release-notes.sh --previous "$VERSION")
+          { [[ -n $previous ]] && generated -f previous_tag_name="$previous" > github.md; } ||
+            generated > github.md || {
+              echo "::warning::GitHub generated notes are missing from the release"
+              : > github.md
+            }
+          tools/release-notes.sh "$VERSION" github.md > notes.md
+          echo >> notes.md
+          echo "<!-- resettlered-build sha=${GITHUB_SHA::7} time=$(git log -1 --format=%ct) version=$VERSION -->" >> notes.md
           gh release create "$VERSION" dist/*.{AppImage,tar.gz,exe,zip,dmg} --title "ReSettlered IV $VERSION" \
-            --notes-file notes.md --generate-notes "${pre[@]}"
+            --notes-file notes.md "${pre[@]}"
           gh release upload "$VERSION" dist/release-sbom.spdx.json dist/SHA256SUMS --clobber
 
   # one pre-release, replaced by every push to main; never marked the latest

@@ -182,6 +182,9 @@ card is usable or `software_render` is on.
 - [x] GOG's offline installer as a source (`runtime/inno.c`), and a copy
       Heroic or Lutris installed (`runtime/elsewhere.c`)
 - [x] RecompLauncher Easy Setup, settings and portable release packages
+- [x] Nix flake: package, `nix run` (launcher, setup, play), devShell,
+      Home Manager module ([nix.md](nix.md))
+- [ ] The Nix package with a real game: setup, hot module, play; aarch64
 - [ ] The installer's wizard pages looked at on screen
 - [X] The Linux AppImage and tar.gz with a real graphics driver
 - [ ] Linux aarch64 on real hardware (so far run headless under qemu)

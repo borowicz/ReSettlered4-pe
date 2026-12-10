@@ -4,6 +4,26 @@ What changed for players in each release, built from the commits between
 the release tags. The packages are on the
 [releases page](https://github.com/fthomys/ReSettlered4/releases).
 
+## v1.0.6 (2026-12-09)
+
+- Releases show their version before the revision, in the launcher and on
+  the game's main menu: `v1.0.6 (2601b5e)`.
+- With Nix, `nix run github:fthomys/ReSettlered4` builds and starts the
+  game ([#2](https://github.com/fthomys/ReSettlered4/pull/2)). A Home
+  Manager module comes with it, see [docs/nix.md](docs/nix.md). Nix builds
+  show the revision alone.
+- `LEGAL.md` says what must never be shared and whom rights holders write
+  to. It covers the main repository; forks are their owners' matter.
+
+## v1.0.5 (2026-12-09)
+
+- The launcher speaks Italian
+  ([#1](https://github.com/fthomys/ReSettlered4/pull/1)). Choose it with
+  the language button at the top right.
+- The launcher starts in the first of your system's preferred languages
+  it speaks, not only when that language comes first in the list.
+- A GitHub button on the launcher's main page opens the project's page.
+
 ## v1.0.4 (2026-12-09)
 
 - The game no longer stops with "message queue full" when the mouse

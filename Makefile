@@ -119,6 +119,10 @@ GEN_STAMP := $(GEN)/.stamp
 REV := $(shell git rev-parse --short HEAD 2>/dev/null)
 REV := $(if $(REV),$(REV)$(if $(shell git status --porcelain --untracked-files=no 2>/dev/null),+),dev)
 REV_TIME := $(or $(shell git log -1 --format=%ct 2>/dev/null),0)
+# Release builds show the tagged version while rt_revision stays the bare
+# short SHA used by the updater and generated-code invalidation.
+TAG := $(if $(findstring +,$(REV)),,$(shell git describe --tags --exact-match --match 'v[0-9]*' HEAD 2>/dev/null))
+SHOWN := $(if $(TAG),$(TAG) ($(REV)),$(REV))
 VERSION_H := $(BUILD)/version.h
 
 .PHONY: all recomp run clean clean-gen tcc shaders dist test test-vfs test-json test-sha256 inno-fuzz inno-fuzz-smoke FORCE
@@ -130,7 +134,7 @@ FORCE:
 
 $(VERSION_H): FORCE
 	@mkdir -p $(dir $@)
-	@printf '#define S4R_REVISION "%s"\n#define S4R_REVISION_TIME %sLL\n' '$(REV)' '$(REV_TIME)' > $@.tmp
+	@printf '#define S4R_REVISION "%s"\n#define S4R_SHOWN "%s"\n#define S4R_REVISION_TIME %sLL\n' '$(REV)' '$(SHOWN)' '$(REV_TIME)' > $@.tmp
 	@cmp -s $@.tmp $@ && rm $@.tmp || mv $@.tmp $@
 
 $(BUILD)/rt/runtime/version.o: $(VERSION_H)

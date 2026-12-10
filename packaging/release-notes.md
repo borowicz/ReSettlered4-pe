@@ -1,3 +1,5 @@
+## Install
+
 ReSettlered IV plays The Settlers IV Gold Edition as a native program. The
 game is not included: you need your own copy, the Gold Edition from GOG.
 

@@ -54,6 +54,9 @@ test and debug: [docs/development.md](docs/development.md).
   it.
 - [CHANGELOG.md](CHANGELOG.md) gets a section in the commit before each
   release tag: what changed for players, from `git log <last tag>..HEAD`.
+  The release's notes are made from that section
+  ([launcher.md](docs/launcher.md#packages-and-ci)), under the heading
+  `## v1.0.7 (2026-12-09)`.
 - [docs/game-notes.md](docs/game-notes.md) holds what is known about the
   game (see its first paragraph for what goes in). Measurements go into
   `docs/tests/`.

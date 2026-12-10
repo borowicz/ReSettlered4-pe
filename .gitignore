@@ -33,3 +33,7 @@ __pycache__/
 
 # macOS Finder
 .DS_Store
+
+# nix build
+/result
+/result-*

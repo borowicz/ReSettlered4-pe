@@ -746,7 +746,7 @@ static void show_status(float x, float y, float w)
 static void version_line(float x, float y)
 {
     char v[200];
-    snprintf(v, sizeof v, "ReSettlered IV %s - %s", rt_revision, SDL_GetPlatform());
+    snprintf(v, sizeof v, "ReSettlered IV %s - %s", rt_version, SDL_GetPlatform());
     ui_gold(FONT_SMALL, x, y, v);
 }
 

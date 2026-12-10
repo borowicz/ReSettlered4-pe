@@ -74,7 +74,7 @@ wooden bars.
 
 | Page | What it holds |
 |---|---|
-| Main | the game's main menu: Play, Settings, Patches, Tools, Other projects, GitHub (the project's page), and Quit where the game has Exit; the line with system, revision and edition where the game writes its copyright |
+| Main | the game's main menu: Play, Settings, Patches, Tools, Other projects, GitHub (the project's page), and Quit where the game has Exit; the line with system, revision (in a release the version, with the revision in brackets) and edition where the game writes its copyright |
 | Settings | language, game language, drawing (graphics card or software), log level (normal, detailed `-v`, everything `-v -v`), show frame rate, VSync, [Discord status](../PRIVACY.md#discord), update channel |
 | Patches | the patches of `runtime/patchlist.h` in ink on the game's parchment, as many as the sheet holds |
 | Tools | another game folder, unpacking a GOG installer, translating again, opening the saved games, the data folder and the log, checking for updates |
@@ -175,9 +175,17 @@ while the game is played.
 
 `.github/workflows/build.yml` builds `make tcc` and packs it with
 `tools/package.sh` (`make dist` does the same locally). Every push to
-`main` replaces the pre-release `nightly`; a tag `v*` makes a release with
-`packaging/release-notes.md`. Each package build compiles and links a
-small module with the bundled compiler before archiving.
+`main` replaces the pre-release `nightly`; a tag `v*` makes a release, one
+with a hyphen (`v0.2.0-rc1`) a pre-release. Each package build compiles
+and links a small module with the bundled compiler before archiving.
+
+`tools/release-notes.sh` writes a release's notes: the version's section
+of `CHANGELOG.md`, then `packaging/release-notes.md`, then GitHub's new
+contributors and its link to the commits. A tag whose version has no
+section stops the run before the builds; a pre-release needs none.
+`tools/release-notes.sh v1.0.7` prints the notes before you tag, and every
+run shows the newest section's notes on its page. The notes end with a
+hidden line naming the commit and its time, for the updates.
 
 | System | Package |
 |---|---|

@@ -8,6 +8,7 @@
 #include "version.h"
 
 const char rt_revision[] = S4R_REVISION;
+const char rt_version[] = S4R_SHOWN;
 const long long rt_revision_time = S4R_REVISION_TIME;
 
 #if defined(__x86_64__)
@@ -22,6 +23,6 @@ const char *rt_build_line(void)
 {
     static char line[96];
     if (!line[0])
-        snprintf(line, sizeof line, "ReSettlered IV - %s %s - %s", SDL_GetPlatform(), ARCH, rt_revision);
+        snprintf(line, sizeof line, "ReSettlered IV - %s %s - %s", SDL_GetPlatform(), ARCH, rt_version);
     return line;
 }
